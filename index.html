@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0d12">
+  <title>TRACE // GRAIL</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" aria-label="Game Arena"></canvas>
+
+    <!-- In-Game HUD (non-blocking container) -->
+    <div id="hud" class="hidden">
+      <div id="hud-top">
+        <div class="hud-left">
+          <div id="hud-hearts" class="hearts" aria-label="Health"></div>
+          <div class="hud-stats">
+            <span class="stat-pill" id="hud-floor">F1</span>
+            <span class="stat-pill shard-pill">◆ <span id="hud-shards">0</span></span>
+            <span class="stat-pill aias-pill hidden" id="hud-aias">AIAS</span>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <canvas id="minimap-canvas" width="96" height="96" aria-label="Floor Map"></canvas>
+          <div class="hud-actions">
+            <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Sound">♪</button>
+            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause">II</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Item / Room Toast -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite">
+        <div id="toast-title" class="toast-title"></div>
+        <div id="toast-sub" class="toast-sub"></div>
+      </div>
+
+      <!-- Boss Bar -->
+      <div id="boss-bar-wrap" class="boss-bar-wrap hidden">
+        <div id="boss-name" class="boss-name">LANCER // CÚ CHULAINN</div>
+        <div class="boss-track">
+          <div id="boss-fill" class="boss-fill"></div>
+        </div>
+      </div>
+
+      <!-- Bottom NP Action Button -->
+      <div id="hud-bottom">
+        <button id="btn-np" class="np-btn" type="button" disabled aria-label="Activate Unlimited Blade Works">
+          <span class="np-label">TRACE</span>
+          <span id="np-pips" class="np-pips"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Title Overlay -->
+    <div id="screen-title" class="overlay">
+      <div class="panel panel-scroll">
+        <div class="eyebrow">FATE // ROGUELIKE SLICE</div>
+        <h1 class="game-title">TRACE <span>//</span> GRAIL</h1>
+        <p class="subtitle">Project twin blades. Clear the floor. Defeat Lancer to descend.</p>
+
+        <div class="hero-card">
+          <div class="hero-badge" aria-hidden="true"></div>
+          <div class="hero-info">
+            <div class="hero-name">ARCHER (EMIYA)</div>
+            <div class="hero-desc">Kanshou &amp; Bakuya • NP: Unlimited Blade Works</div>
+          </div>
+        </div>
+
+        <div class="meta-row">
+          <div>BEST FLOOR <strong id="meta-best-floor">1</strong></div>
+          <div>BEST SCORE <strong id="meta-best-score">0</strong></div>
+          <div>RUNS <strong id="meta-runs">0</strong></div>
+        </div>
+
+        <button id="btn-play" class="btn-primary" type="button">BEGIN SUMMON</button>
+
+        <div class="controls-hint">
+          <div><strong>Touch:</strong> Left half Move • Right half Aim &amp; Fire • <strong>TRACE</strong> NP</div>
+          <div><strong>Keys:</strong> WASD Move • Arrows Shoot • Space NP • P Pause</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="screen-pause" class="overlay hidden">
+      <div class="panel panel-scroll">
+        <h2 class="modal-title">PAUSED</h2>
+        <div class="stats-grid">
+          <div class="stat-box"><span>FLOOR</span><strong id="pause-floor">1</strong></div>
+          <div class="stat-box"><span>DMG</span><strong id="pause-dmg">12</strong></div>
+          <div class="stat-box"><span>RATE</span><strong id="pause-rate">3.8</strong></div>
+          <div class="stat-box"><span>KILLS</span><strong id="pause-kills">0</strong></div>
+        </div>
+        <div class="items-owned-wrap">
+          <div class="small-label">TRACED RELICS</div>
+          <div id="pause-items" class="items-owned">None yet</div>
+        </div>
+        <button id="btn-resume" class="btn-primary" type="button">RESUME</button>
+        <button id="btn-pause-mute" class="btn-secondary" type="button">SOUND: ON</button>
+        <button id="btn-restart" class="btn-secondary" type="button">RESTART RUN</button>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="screen-gameover" class="overlay hidden">
+      <div class="panel panel-scroll">
+        <div class="eyebrow">SPIRIT ORIGIN DISPERSED</div>
+        <h2 class="modal-title">RUN ENDED</h2>
+        <div class="stats-grid">
+          <div class="stat-box"><span>FLOOR</span><strong id="go-floor">1</strong></div>
+          <div class="stat-box"><span>SCORE</span><strong id="go-score">0</strong></div>
+          <div class="stat-box"><span>KILLS</span><strong id="go-kills">0</strong></div>
+          <div class="stat-box"><span>SHARDS</span><strong id="go-shards">0</strong></div>
+        </div>
+        <button id="btn-retry" class="btn-primary" type="button">TRACE AGAIN</button>
+        <button id="btn-title" class="btn-secondary" type="button">TITLE SCREEN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ordered classic scripts (zero bundler / zero modules) -->
+  <script src="js/data.js"></script>
+  <script src="js/save.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
