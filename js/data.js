@@ -19,7 +19,19 @@
       range: 440,
       radius: 16,
       activeMaxCharge: 3, // room clears needed for UBW
-      activeName: "UNLIMITED BLADE WORKS"
+      activeName: "UNLIMITED BLADE WORKS",
+      startKeys: 0,
+      startBombs: 1
+    },
+
+    // Pickup drop rates inspired by The Binding of Isaac
+    DROP_RATES: {
+      roomClearChance: 0.65,
+      enemyDropChance: 0.12,
+      rockDropChance: 0.10,
+      roomClearWeights: { shard: 45, key: 20, bomb: 15, heart: 15, bundle: 5 },
+      enemyWeights: { shard: 40, bomb: 25, key: 20, heart: 15 },
+      rockWeights: { shard: 40, bomb: 20, key: 20, heart: 20 }
     },
 
     // Lean Fate relic pool for Treasure Room & Boss drops
