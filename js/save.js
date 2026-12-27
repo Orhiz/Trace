@@ -168,6 +168,21 @@
         case "ui":
           tone(480, 600, 0.05, "sine", 0.05);
           break;
+        case "bombPlace":
+          tone(260, 180, 0.09, "triangle", 0.08);
+          break;
+        case "explode":
+          tone(140, 34, 0.32, "sawtooth", 0.14);
+          tone(95, 28, 0.36, "square", 0.09, 0.03);
+          break;
+        case "unlock":
+          tone(523, 659, 0.09, "triangle", 0.08, 0);
+          tone(784, 1046, 0.16, "sine", 0.09, 0.08);
+          break;
+        case "locked":
+          tone(160, 120, 0.08, "square", 0.06, 0);
+          tone(130, 95, 0.1, "square", 0.06, 0.09);
+          break;
       }
     }
   };
