@@ -16,6 +16,10 @@
       hearts: document.getElementById("hud-hearts"),
       floor: document.getElementById("hud-floor"),
       shards: document.getElementById("hud-shards"),
+      keys: document.getElementById("hud-keys"),
+      bombs: document.getElementById("hud-bombs"),
+      btnBomb: document.getElementById("btn-bomb"),
+      bombCount: document.getElementById("bomb-count"),
       aias: document.getElementById("hud-aias"),
       minimap: document.getElementById("minimap-canvas"),
       btnMute: document.getElementById("btn-mute"),
@@ -135,6 +139,10 @@
     renderHearts(snap.hp, snap.maxHp);
     el.floor.textContent = "F" + snap.floor;
     el.shards.textContent = snap.shards;
+    el.keys.textContent = snap.keys;
+    el.bombs.textContent = snap.bombs;
+    el.bombCount.textContent = snap.bombs;
+    el.btnBomb.disabled = snap.bombs <= 0;
     el.aias.classList.toggle("hidden", !snap.hasRhoAias);
 
     // NP pips & ready state
@@ -244,6 +252,7 @@
     el.btnMute.addEventListener("click", toggleMute);
     el.btnPauseMute.addEventListener("click", toggleMute);
     el.btnNP.addEventListener("click", function () { ENGINE.triggerNP(); });
+    el.btnBomb.addEventListener("click", function () { ENGINE.placeBomb(); });
   }
 
   function boot() {
