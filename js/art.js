@@ -201,7 +201,7 @@
       return true;
     },
 
-    drawDoor: function (ctx, side, cx, cy, isOpen, roomType) {
+    drawDoor: function (ctx, side, cx, cy, isOpen, roomType, isKeyLocked) {
       const T = DATA.TILE_SIZE;
       const w = side === "left" || side === "right" ? T : T + 10;
       const h = side === "top" || side === "bottom" ? T : T + 10;
@@ -211,7 +211,7 @@
 
       let frameCol = "#5f657a";
       let innerCol = isOpen ? "#0a0a10" : "#262834";
-      if (roomType === "treasure") {
+      if (roomType === "treasure" && !isKeyLocked) {
         frameCol = "#f5b942";
         innerCol = isOpen ? "#1c1508" : "#4a3812";
       } else if (roomType === "boss") {
@@ -225,8 +225,21 @@
       ctx.fillStyle = innerCol;
       ctx.fillRect(-w * 0.36, -h * 0.36, w * 0.72, h * 0.72);
 
-      if (!isOpen) {
-        // Locked seal bars
+      if (isKeyLocked) {
+        ctx.fillStyle = "#f5b942";
+        ctx.strokeStyle = "#241905";
+        ctx.lineWidth = 2;
+        ctx.fillRect(-9, -4, 18, 14);
+        ctx.strokeRect(-9, -4, 18, 14);
+        ctx.beginPath();
+        ctx.arc(0, -5, 6, Math.PI, 0);
+        ctx.strokeStyle = "#ffe89e";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.fillStyle = "#1a1204";
+        ctx.fillRect(-1.5, 1, 3, 5);
+      } else if (!isOpen) {
+        // Locked combat seal bars
         ctx.fillStyle = "#e0314b";
         ctx.fillRect(-w * 0.36, -4, w * 0.72, 3);
         ctx.fillRect(-w * 0.36, 4, w * 0.72, 3);
@@ -578,6 +591,38 @@
         ctx.bezierCurveTo(10, -10, 12, -2, 0, 8);
         ctx.fill();
         ctx.stroke();
+      } else if (pk.type === "key") {
+        // Golden Mystic Key
+        ctx.strokeStyle = "#241905";
+        ctx.fillStyle = "#f5b942";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, -5, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#181822";
+        ctx.beginPath();
+        ctx.arc(0, -5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffe89e";
+        ctx.fillRect(-1.8, 0, 3.6, 11);
+        ctx.fillRect(1.8, 6, 4, 2.5);
+        ctx.fillRect(1.8, 9.5, 3, 2);
+      } else if (pk.type === "bomb") {
+        // Broken Phantasm Jewel Bomb
+        ctx.fillStyle = "#ff6b35";
+        ctx.strokeStyle = "#fff3bf";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 2, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#2b2d42";
+        ctx.fillRect(-3, -8, 6, 4);
+        ctx.fillStyle = "#ffe066";
+        ctx.beginPath();
+        ctx.arc(3, -10, 2.5, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         // Cyan Mana Shard
         ctx.fillStyle = "#38d6e8";
@@ -592,6 +637,54 @@
         ctx.fill();
         ctx.stroke();
       }
+      ctx.restore();
+    },
+
+    drawBlastMark: function (ctx, m) {
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 6, 10, 0.52)";
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(40, 22, 16, 0.35)";
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    },
+
+    drawPlacedBomb: function (ctx, bm, time) {
+      const pct = 1 - Math.max(0, bm.fuse / bm.maxFuse);
+      const pulse = 1 + Math.sin(time * (10 + pct * 28)) * (0.08 + pct * 0.14);
+      const flash = Math.sin(time * (14 + pct * 34)) > 0.35;
+
+      ctx.save();
+      ctx.translate(bm.x, bm.y);
+
+      // Subtle blast zone indicator ring
+      ctx.strokeStyle = flash ? "rgba(255, 107, 53, 0.45)" : "rgba(255, 107, 53, 0.18)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, bm.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = flash ? "#fff3bf" : "#e8590c";
+      ctx.strokeStyle = "#1a100c";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#2b2d42";
+      ctx.fillRect(-4, -14, 8, 5);
+      ctx.fillStyle = "#ffe066";
+      ctx.beginPath();
+      ctx.arc(2 + Math.sin(time * 24) * 2, -17, 3.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     },
 
