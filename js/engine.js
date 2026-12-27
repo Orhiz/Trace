@@ -43,6 +43,18 @@
     return src[Math.floor(Math.random() * src.length)];
   }
 
+  function rollWeighted(weights) {
+    const keysList = Object.keys(weights);
+    let total = 0;
+    for (let i = 0; i < keysList.length; i++) total += weights[keysList[i]];
+    let r = Math.random() * total;
+    for (let i = 0; i < keysList.length; i++) {
+      r -= weights[keysList[i]];
+      if (r <= 0) return keysList[i];
+    }
+    return keysList[0];
+  }
+
   // ---------- Procedural Isaac-style Tree Dungeon Generator ----------
   function generateFloor(floorNum, usedItemIds) {
     const targetRooms = clamp(6 + floorNum, 7, 11);
@@ -59,9 +71,12 @@
         doors: { top: null, bottom: null, left: null, right: null },
         visited: false,
         cleared: false,
+        locked: false,
+        forcedOpen: false,
         obstacles: [],
         enemies: [],
         pickups: [],
+        scorchMarks: [],
         pedestal: null,
         portal: null
       };
@@ -124,6 +139,7 @@
     if (treasureRoom && treasureRoom.type !== "start") {
       treasureRoom.type = "treasure";
       treasureRoom.cleared = true;
+      treasureRoom.locked = true;
       const chosen = randItem(DATA.ITEMS, usedItemIds);
       usedItemIds[chosen.id] = true;
       treasureRoom.pedestal = {
@@ -267,9 +283,12 @@
   let playerShots = [];
   let enemyShots = [];
   let particles = [];
+  let activeBombs = [];
   let transTimer = 0;
   let roomGrace = 0;
   let doorCooldown = 0;
+  let lockToastCooldown = 0;
+  let lastArrowKey = null;
   let shakeTimer = 0;
   let shakeMag = 0;
   let hitStop = 0;
@@ -303,6 +322,8 @@
       facing: 1,
       moving: false,
       shards: 0,
+      keys: base.startKeys || 0,
+      bombs: base.startBombs || 1,
       twinShot: false,
       pierce: false,
       hasRhoAias: false,
@@ -374,6 +395,7 @@
     playerShots = [];
     enemyShots = [];
     particles = [];
+    activeBombs = [];
     transTimer = 0.2;
     roomGrace = 0.55;
     doorCooldown = 0.35;
@@ -482,16 +504,18 @@
     player.fireCooldown = 1 / rate;
     player.facing = dx >= 0 ? 1 : -1;
 
-    const offsets = player.twinShot ? [-0.11, 0.11] : [0];
-    for (let i = 0; i < offsets.length; i++) {
-      const a = baseAngle + offsets[i];
+    const perpX = -dy;
+    const perpY = dx;
+    const laneOffsets = player.twinShot ? [-10, 10] : [0];
+    for (let i = 0; i < laneOffsets.length; i++) {
+      const off = laneOffsets[i];
       const variant = (player.bladeParity + i) % 2;
       playerShots.push({
-        x: player.x + Math.cos(a) * 14,
-        y: player.y + Math.sin(a) * 14,
-        vx: Math.cos(a) * player.shotSpeed + player.vx * 0.18,
-        vy: Math.sin(a) * player.shotSpeed + player.vy * 0.18,
-        angle: a,
+        x: player.x + dx * 14 + perpX * off,
+        y: player.y + dy * 14 + perpY * off,
+        vx: dx * player.shotSpeed + player.vx * 0.22,
+        vy: dy * player.shotSpeed + player.vy * 0.22,
+        angle: baseAngle,
         damage: player.damage,
         life: player.range / player.shotSpeed,
         radius: 8 * player.shotScale,
@@ -535,6 +559,138 @@
     notifyHud(false);
   }
 
+  function spawnPickupAt(x, y, type) {
+    const px = clamp(x, T + 22, ROOM_W - T - 22);
+    const py = clamp(y, T + 22, ROOM_H - T - 22);
+    currentRoom.pickups.push({ type: type, x: px, y: py, seed: Math.random() * 6 });
+  }
+
+  function spawnWeightedDrop(x, y, weights) {
+    const picked = rollWeighted(weights);
+    if (picked === "bundle") {
+      spawnPickupAt(x - 18, y, rollWeighted(DATA.DROP_RATES.enemyWeights));
+      spawnPickupAt(x + 18, y, rollWeighted(DATA.DROP_RATES.enemyWeights));
+    } else {
+      spawnPickupAt(x, y, picked);
+    }
+  }
+
+  function killEnemyAt(ei) {
+    const e = currentRoom.enemies[ei];
+    if (!e) return;
+    score += e.score;
+    kills++;
+    AUDIO.play("enemyDie");
+    spawnParticles(e.x, e.y, e.isBoss ? "#ff6b6b" : "#ced4da", e.isBoss ? 26 : 12, e.isBoss ? 240 : 150);
+    if (e.isBoss) {
+      hitStop = 0.07;
+      addShake(10, 0.35);
+    } else if (Math.random() < DATA.DROP_RATES.enemyDropChance) {
+      spawnWeightedDrop(e.x, e.y, DATA.DROP_RATES.enemyWeights);
+    }
+    currentRoom.enemies.splice(ei, 1);
+    checkRoomCleared();
+  }
+
+  function placeBomb() {
+    if (state !== "playing" || !player || player.bombs <= 0) return;
+    player.bombs--;
+    activeBombs.push({
+      x: player.x,
+      y: player.y,
+      fuse: 1.55,
+      maxFuse: 1.55,
+      radius: 112,
+      damage: 55
+    });
+    AUDIO.play("bombPlace");
+    notifyHud(false);
+  }
+
+  function detonateBomb(bm) {
+    AUDIO.play("explode");
+    hitStop = 0.045;
+    addShake(11, 0.3);
+    spawnParticles(bm.x, bm.y, "#ff922b", 22, 240);
+    spawnParticles(bm.x, bm.y, "#fff3bf", 10, 170);
+    currentRoom.scorchMarks.push({ x: bm.x, y: bm.y, r: 44 });
+
+    // Destroy nearby stone obstacles
+    for (let i = currentRoom.obstacles.length - 1; i >= 0; i--) {
+      const o = currentRoom.obstacles[i];
+      const ocx = o.x + o.w * 0.5;
+      const ocy = o.y + o.h * 0.5;
+      if (dist(bm.x, bm.y, ocx, ocy) <= bm.radius + T * 0.42) {
+        spawnParticles(ocx, ocy, "#868e96", 10, 160);
+        currentRoom.obstacles.splice(i, 1);
+        if (Math.random() < DATA.DROP_RATES.rockDropChance) {
+          spawnWeightedDrop(ocx, ocy, DATA.DROP_RATES.rockWeights);
+        }
+      }
+    }
+
+    // Force open normal combat doors during combat (never skips Boss or Key-locked Relic rooms)
+    if (!currentRoom.cleared && currentRoom.type === "normal" && !currentRoom.forcedOpen) {
+      const midX = ROOM_W * 0.5;
+      const midY = ROOM_H * 0.5;
+      const doorPts = [
+        { name: "top", x: midX, y: T * 0.5 },
+        { name: "bottom", x: midX, y: ROOM_H - T * 0.5 },
+        { name: "left", x: T * 0.5, y: midY },
+        { name: "right", x: ROOM_W - T * 0.5, y: midY }
+      ];
+      for (let i = 0; i < doorPts.length; i++) {
+        const dp = doorPts[i];
+        if (currentRoom.doors[dp.name] && dist(bm.x, bm.y, dp.x, dp.y) <= bm.radius + T * 0.55) {
+          currentRoom.forcedOpen = true;
+          AUDIO.play("doorOpen");
+          if (cb.onToast) cb.onToast("DOOR BREACHED", "Escape path opened!");
+          break;
+        }
+      }
+    }
+
+    // Damage nearby enemies
+    for (let ei = currentRoom.enemies.length - 1; ei >= 0; ei--) {
+      const e = currentRoom.enemies[ei];
+      if (dist(bm.x, bm.y, e.x, e.y) <= bm.radius + e.radius) {
+        e.hp -= bm.damage;
+        e.hitFlash = 0.14;
+        if (e.hp <= 0) killEnemyAt(ei);
+      }
+    }
+
+    // Self-damage like classic Isaac bombs
+    if (dist(bm.x, bm.y, player.x, player.y) <= bm.radius * 0.78 + player.radius) {
+      damagePlayer(1);
+    }
+    notifyHud(false);
+  }
+
+  function tryEnterDoor(destKey, entrySide) {
+    const dest = floorData.rooms[destKey];
+    if (!dest) return false;
+    if (dest.locked) {
+      if (player.keys > 0) {
+        player.keys--;
+        dest.locked = false;
+        AUDIO.play("unlock");
+        if (cb.onToast) cb.onToast("RELIC UNLOCKED", "Spent 1 Mystic Key");
+        enterRoom(destKey, entrySide);
+        return true;
+      }
+      if (lockToastCooldown <= 0) {
+        lockToastCooldown = 1.2;
+        AUDIO.play("locked");
+        if (cb.onToast) cb.onToast("LOCKED", "Needs 1 Mystic Key");
+      }
+      doorCooldown = 0.25;
+      return false;
+    }
+    enterRoom(destKey, entrySide);
+    return true;
+  }
+
   function checkRoomCleared() {
     if (currentRoom.cleared || currentRoom.enemies.length > 0) return;
     currentRoom.cleared = true;
@@ -559,14 +715,8 @@
       };
       if (cb.onToast) cb.onToast("LANCER DEFEATED", "Claim relic & enter the Grail!");
       AUDIO.play("portal");
-    } else if (Math.random() < 0.72) {
-      const isHeart = player.hp < player.maxHp && Math.random() < 0.42;
-      currentRoom.pickups.push({
-        type: isHeart ? "heart" : "shard",
-        x: ROOM_W * 0.5,
-        y: ROOM_H * 0.5,
-        seed: Math.random() * 6
-      });
+    } else if (Math.random() < DATA.DROP_RATES.roomClearChance) {
+      spawnWeightedDrop(ROOM_W * 0.5, ROOM_H * 0.5, DATA.DROP_RATES.roomClearWeights);
     }
 
     notifyHud(true);
@@ -592,16 +742,24 @@
   function readAimVector() {
     if (touchAim.id !== null) {
       const len = Math.sqrt(touchAim.vx * touchAim.vx + touchAim.vy * touchAim.vy);
-      if (len > 0.22) return { x: touchAim.vx, y: touchAim.vy };
+      if (len > 0.22) {
+        if (Math.abs(touchAim.vx) >= Math.abs(touchAim.vy)) {
+          return { x: touchAim.vx >= 0 ? 1 : -1, y: 0 };
+        }
+        return { x: 0, y: touchAim.vy >= 0 ? 1 : -1 };
+      }
       return null;
     }
-    let ax = 0;
-    let ay = 0;
-    if (keys.ArrowLeft) ax -= 1;
-    if (keys.ArrowRight) ax += 1;
-    if (keys.ArrowUp) ay -= 1;
-    if (keys.ArrowDown) ay += 1;
-    if (ax !== 0 || ay !== 0) return { x: ax, y: ay };
+    if (lastArrowKey && keys[lastArrowKey]) {
+      if (lastArrowKey === "ArrowLeft") return { x: -1, y: 0 };
+      if (lastArrowKey === "ArrowRight") return { x: 1, y: 0 };
+      if (lastArrowKey === "ArrowUp") return { x: 0, y: -1 };
+      if (lastArrowKey === "ArrowDown") return { x: 0, y: 1 };
+    }
+    if (keys.ArrowLeft) return { x: -1, y: 0 };
+    if (keys.ArrowRight) return { x: 1, y: 0 };
+    if (keys.ArrowUp) return { x: 0, y: -1 };
+    if (keys.ArrowDown) return { x: 0, y: 1 };
     return null;
   }
 
@@ -612,6 +770,7 @@
     if (transTimer > 0) transTimer = Math.max(0, transTimer - dt);
     if (roomGrace > 0) roomGrace = Math.max(0, roomGrace - dt);
     if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
+    if (lockToastCooldown > 0) lockToastCooldown = Math.max(0, lockToastCooldown - dt);
     if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
     if (hitStop > 0) {
       hitStop = Math.max(0, hitStop - dt);
@@ -638,22 +797,19 @@
     const minY = T + player.radius;
     const maxY = ROOM_H - T - player.radius;
 
-    if (currentRoom.cleared && doorCooldown <= 0) {
+    const canUseDoors = currentRoom.cleared || currentRoom.forcedOpen;
+    if (canUseDoors && doorCooldown <= 0) {
       if (inVertDoor && currentRoom.doors.top && player.y <= minY + 10) {
-        enterRoom(currentRoom.doors.top, "bottom");
-        return;
+        if (tryEnterDoor(currentRoom.doors.top, "bottom")) return;
       }
       if (inVertDoor && currentRoom.doors.bottom && player.y >= maxY - 10) {
-        enterRoom(currentRoom.doors.bottom, "top");
-        return;
+        if (tryEnterDoor(currentRoom.doors.bottom, "top")) return;
       }
       if (inHorzDoor && currentRoom.doors.left && player.x <= minX + 10) {
-        enterRoom(currentRoom.doors.left, "right");
-        return;
+        if (tryEnterDoor(currentRoom.doors.left, "right")) return;
       }
       if (inHorzDoor && currentRoom.doors.right && player.x >= maxX - 10) {
-        enterRoom(currentRoom.doors.right, "left");
-        return;
+        if (tryEnterDoor(currentRoom.doors.right, "left")) return;
       }
     }
 
@@ -717,16 +873,7 @@
               remove = true;
             }
             if (e.hp <= 0) {
-              score += e.score;
-              kills++;
-              AUDIO.play("enemyDie");
-              spawnParticles(e.x, e.y, e.isBoss ? "#ff6b6b" : "#ced4da", e.isBoss ? 26 : 12, e.isBoss ? 240 : 150);
-              if (e.isBoss) {
-                hitStop = 0.07;
-                addShake(10, 0.35);
-              }
-              currentRoom.enemies.splice(ei, 1);
-              checkRoomCleared();
+              killEnemyAt(ei);
             }
             if (remove) break;
           }
@@ -762,6 +909,16 @@
       if (remove) enemyShots.splice(i, 1);
     }
 
+    // Active lit bombs
+    for (let i = activeBombs.length - 1; i >= 0; i--) {
+      const bm = activeBombs[i];
+      bm.fuse -= dt;
+      if (bm.fuse <= 0) {
+        activeBombs.splice(i, 1);
+        detonateBomb(bm);
+      }
+    }
+
     // Pickups
     for (let i = currentRoom.pickups.length - 1; i >= 0; i--) {
       const pk = currentRoom.pickups[i];
@@ -773,6 +930,18 @@
             currentRoom.pickups.splice(i, 1);
             notifyHud(false);
           }
+        } else if (pk.type === "key") {
+          player.keys += 1;
+          score += 20;
+          AUDIO.play("pickup");
+          currentRoom.pickups.splice(i, 1);
+          notifyHud(false);
+        } else if (pk.type === "bomb") {
+          player.bombs += 1;
+          score += 20;
+          AUDIO.play("pickup");
+          currentRoom.pickups.splice(i, 1);
+          notifyHud(false);
         } else {
           player.shards += 1;
           score += 15;
@@ -1009,6 +1178,11 @@
     // 1 single drawImage for pre-baked room floor/walls
     ctx.drawImage(ART.getRoomBackdrop(currentRoom.type), 0, 0);
 
+    // Scorch decals from detonated Broken Phantasms
+    for (let i = 0; i < currentRoom.scorchMarks.length; i++) {
+      ART.drawBlastMark(ctx, currentRoom.scorchMarks[i]);
+    }
+
     // UBW crimson sky/gear tint overlay when active
     if (player.ubwTimer > 0) {
       ctx.fillStyle = "rgba(180, 42, 24, 0.16)";
@@ -1029,7 +1203,7 @@
       else if (dir.name === "bottom") cy = ROOM_H - T * 0.5;
       else if (dir.name === "left") cx = T * 0.5;
       else if (dir.name === "right") cx = ROOM_W - T * 0.5;
-      ART.drawDoor(ctx, dir.name, cx, cy, currentRoom.cleared, dest.type);
+      ART.drawDoor(ctx, dir.name, cx, cy, (currentRoom.cleared || currentRoom.forcedOpen) && !dest.locked, dest.type, dest.locked);
     }
 
     // Obstacles
@@ -1049,6 +1223,11 @@
     // Pickups
     for (let i = 0; i < currentRoom.pickups.length; i++) {
       ART.drawPickup(ctx, currentRoom.pickups[i], elapsed);
+    }
+
+    // Lit Broken Phantasm bombs
+    for (let i = 0; i < activeBombs.length; i++) {
+      ART.drawPlacedBomb(ctx, activeBombs[i], elapsed);
     }
 
     // Lancer dash telegraph line
@@ -1139,7 +1318,19 @@
     const rightBaseX = isPortrait ? Math.min(viewW - 72, viewW * 0.78) : Math.min(viewW - 82, viewW * 0.88);
 
     drawStick(touchMove, leftBaseX, baseY, "rgba(56, 214, 232, 0.35)", "MOVE");
-    drawStick(touchAim, rightBaseX, baseY, "rgba(224, 49, 75, 0.38)", "FIRE");
+    drawStick(touchAim, rightBaseX, baseY, "rgba(224, 49, 75, 0.38)", "4-WAY");
+    const ax = touchAim.id !== null ? touchAim.ox : rightBaseX;
+    const ay = touchAim.id !== null ? touchAim.oy : baseY;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - 46); ctx.lineTo(ax, ay - 36);
+    ctx.moveTo(ax, ay + 36); ctx.lineTo(ax, ay + 46);
+    ctx.moveTo(ax - 46, ay); ctx.lineTo(ax - 36, ay);
+    ctx.moveTo(ax + 36, ay); ctx.lineTo(ax + 46, ay);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawStick(st, gx, gy, activeCol, label) {
@@ -1263,11 +1454,16 @@
 
   function onKeyDown(e) {
     keys[e.code] = true;
+    if (e.code === "ArrowLeft" || e.code === "ArrowRight" || e.code === "ArrowUp" || e.code === "ArrowDown") {
+      lastArrowKey = e.code;
+    }
     if (e.code === "Space") {
       if (state === "playing") {
         e.preventDefault();
         triggerNP();
       }
+    } else if (e.code === "KeyB" || e.code === "KeyE") {
+      if (state === "playing") placeBomb();
     } else if (e.code === "KeyP" || e.code === "Escape") {
       if (state === "playing" || state === "paused") togglePause();
     }
@@ -1312,6 +1508,8 @@
       hp: player ? player.hp : 0,
       maxHp: player ? player.maxHp : 6,
       shards: player ? player.shards : 0,
+      keys: player ? player.keys : 0,
+      bombs: player ? player.bombs : 0,
       damage: player ? Math.round(player.damage) : 0,
       fireRate: player ? player.fireRate.toFixed(1) : "0.0",
       activeCharge: player ? player.activeCharge : 0,
@@ -1358,6 +1556,7 @@
     togglePause: togglePause,
     returnToTitle: returnToTitle,
     triggerNP: triggerNP,
+    placeBomb: placeBomb,
     getSnapshot: getSnapshot,
     getState: function () { return state; },
     resize: resize
