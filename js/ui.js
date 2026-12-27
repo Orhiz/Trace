@@ -189,14 +189,37 @@
     refreshMeta();
   }
 
+  let engineReady = false;
+
+  function initEngineSafe() {
+    if (engineReady || !ENGINE || !el.canvas) return;
+    engineReady = true;
+    ENGINE.init(el.canvas, {
+      onHudUpdate: updateHud,
+      onToast: showToast,
+      onPauseChange: handlePause,
+      onGameOver: handleGameOver
+    });
+  }
+
   function beginRun() {
-    AUDIO.unlock();
-    AUDIO.play("ui");
-    el.screenTitle.classList.add("hidden");
-    el.screenPause.classList.add("hidden");
-    el.screenGameOver.classList.add("hidden");
-    el.hud.classList.remove("hidden");
-    ENGINE.startNewRun();
+    try {
+      AUDIO.unlock();
+      AUDIO.play("ui");
+    } catch (e) {}
+    try {
+      initEngineSafe();
+      el.screenTitle.classList.add("hidden");
+      el.screenPause.classList.add("hidden");
+      el.screenGameOver.classList.add("hidden");
+      el.hud.classList.remove("hidden");
+      ENGINE.startNewRun();
+    } catch (err) {
+      el.screenTitle.classList.remove("hidden");
+      el.hud.classList.add("hidden");
+      const sub = el.screenTitle.querySelector(".subtitle");
+      if (sub) sub.textContent = "Error: " + (err && err.message ? err.message : String(err));
+    }
   }
 
   function toggleMute() {
@@ -229,16 +252,23 @@
     AUDIO.setMuted(SAVE.isMuted());
     refreshMeta();
     bindEvents();
+    initEngineSafe();
 
-    ART.loadAll().then(function () {
-      ENGINE.init(el.canvas, {
-        onHudUpdate: updateHud,
-        onToast: showToast,
-        onPauseChange: handlePause,
-        onGameOver: handleGameOver
-      });
-    });
+    if (ART && typeof ART.loadAll === "function") {
+      ART.loadAll().catch(function () {});
+    }
   }
 
-  document.addEventListener("DOMContentLoaded", boot);
+  window.addEventListener("error", function (ev) {
+    const sub = document.querySelector("#screen-title .subtitle");
+    if (sub && ev && ev.message) {
+      sub.textContent = "Error: " + ev.message;
+    }
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
 })();
