@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0d0d12">
   <title>TRACE // GRAIL</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <div id="app">
@@ -19,6 +19,8 @@
           <div class="hud-stats">
             <span class="stat-pill" id="hud-floor">F1</span>
             <span class="stat-pill shard-pill">◆ <span id="hud-shards">0</span></span>
+            <span class="stat-pill key-pill">⚿ <span id="hud-keys">0</span></span>
+            <span class="stat-pill bomb-pill">◉ <span id="hud-bombs">1</span></span>
             <span class="stat-pill aias-pill hidden" id="hud-aias">AIAS</span>
           </div>
         </div>
@@ -52,6 +54,10 @@
           <span class="np-label">TRACE</span>
           <span id="np-pips" class="np-pips"></span>
         </button>
+        <button id="btn-bomb" class="bomb-btn" type="button" aria-label="Drop Broken Phantasm Bomb">
+          <span class="bomb-label">BOMB</span>
+          <span id="bomb-count" class="bomb-count">1</span>
+        </button>
       </div>
     </div>
 
@@ -79,8 +85,8 @@
         <button id="btn-play" class="btn-primary" type="button">BEGIN SUMMON</button>
 
         <div class="controls-hint">
-          <div><strong>Touch:</strong> Left half Move • Right half Aim &amp; Fire • <strong>TRACE</strong> NP</div>
-          <div><strong>Keys:</strong> WASD Move • Arrows Shoot • Space NP • P Pause</div>
+          <div><strong>Touch:</strong> Left Move • Right 4-Way Fire • <strong>TRACE</strong> NP • <strong>BOMB</strong> Blast</div>
+          <div><strong>Keys:</strong> WASD Move • Arrows 4-Way • Space NP • B/E Bomb • P Pause</div>
         </div>
       </div>
     </div>
@@ -123,10 +129,10 @@
   </div>
 
   <!-- Ordered classic scripts (zero bundler / zero modules) -->
-  <script src="js/data.js?v=3"></script>
-  <script src="js/save.js?v=3"></script>
-  <script src="js/art.js?v=3"></script>
-  <script src="js/engine.js?v=3"></script>
-  <script src="js/ui.js?v=3"></script>
+  <script src="js/data.js?v=4"></script>
+  <script src="js/save.js?v=4"></script>
+  <script src="js/art.js?v=4"></script>
+  <script src="js/engine.js?v=4"></script>
+  <script src="js/ui.js?v=4"></script>
 </body>
 </html>
