@@ -67,33 +67,44 @@
 
   function ensureCtx() {
     if (muted) return null;
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) audioCtx = new AC();
-    }
-    if (audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume().catch(function () {});
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+        const res = audioCtx.resume();
+        if (res && typeof res.catch === "function") {
+          res.catch(function () {});
+        }
+      }
+    } catch (e) {
+      return null;
     }
     return audioCtx;
   }
 
   function tone(freqStart, freqEnd, duration, type, volume, delay) {
-    const ctx = ensureCtx();
-    if (!ctx) return;
-    const t0 = ctx.currentTime + (delay || 0);
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type || "triangle";
-    osc.frequency.setValueAtTime(freqStart, t0);
-    if (freqEnd && freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + duration);
+    try {
+      const ctx = ensureCtx();
+      if (!ctx) return;
+      const t0 = ctx.currentTime + (delay || 0);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type || "triangle";
+      osc.frequency.setValueAtTime(freqStart, t0);
+      if (freqEnd && freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + duration);
+      }
+      gain.gain.setValueAtTime(Math.max(0.0001, volume || 0.08), t0);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.01);
+    } catch (e) {
+      // Ignore Web Audio errors on restricted mobile webviews
     }
-    gain.gain.setValueAtTime(Math.max(0.0001, volume || 0.08), t0);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(t0);
-    osc.stop(t0 + duration + 0.01);
   }
 
   const GameAudio = {
