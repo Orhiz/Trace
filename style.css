@@ -121,6 +121,14 @@ html, body {
   color: var(--cyan);
 }
 
+.key-pill {
+  color: var(--gold);
+}
+
+.bomb-pill {
+  color: #ff9f43;
+}
+
 .aias-pill {
   color: #ffb8d9;
   border-color: rgba(255, 130, 190, 0.6);
@@ -241,6 +249,8 @@ html, body {
   transform: translateX(-50%);
   display: flex;
   justify-content: center;
+  align-items: center;
+  gap: 12px;
   z-index: 14;
 }
 
@@ -270,6 +280,45 @@ html, body {
 
 .np-btn:active {
   transform: scale(0.95);
+}
+
+.bomb-btn {
+  pointer-events: auto;
+  min-width: 84px;
+  min-height: 50px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 159, 67, 0.72);
+  background: rgba(36, 22, 16, 0.9);
+  color: #ffd8a8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+}
+
+.bomb-btn:disabled {
+  opacity: 0.45;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--muted);
+}
+
+.bomb-btn:active {
+  transform: scale(0.95);
+}
+
+.bomb-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.bomb-count {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
 }
 
 .np-label {
