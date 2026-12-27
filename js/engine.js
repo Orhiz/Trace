@@ -627,8 +627,8 @@
     // Room wall bounds (allow entering open door slots!)
     const midX = ROOM_W * 0.5;
     const midY = ROOM_H * 0.5;
-    const inHorzDoor = Math.abs(player.y - midY) < T * 0.44;
-    const inVertDoor = Math.abs(player.x - midX) < T * 0.44;
+    const inHorzDoor = Math.abs(player.y - midY) < T * 0.56;
+    const inVertDoor = Math.abs(player.x - midX) < T * 0.56;
 
     const minX = T + player.radius;
     const maxX = ROOM_W - T - player.radius;
@@ -636,21 +636,21 @@
     const maxY = ROOM_H - T - player.radius;
 
     if (currentRoom.cleared && inVertDoor) {
-      if (currentRoom.doors.top && player.y < T + 8) {
+      if (currentRoom.doors.top && player.y <= minY + 3 && mv.y < -0.15) {
         enterRoom(currentRoom.doors.top, "bottom");
         return;
       }
-      if (currentRoom.doors.bottom && player.y > ROOM_H - T - 8) {
+      if (currentRoom.doors.bottom && player.y >= maxY - 3 && mv.y > 0.15) {
         enterRoom(currentRoom.doors.bottom, "top");
         return;
       }
     }
     if (currentRoom.cleared && inHorzDoor) {
-      if (currentRoom.doors.left && player.x < T + 8) {
+      if (currentRoom.doors.left && player.x <= minX + 3 && mv.x < -0.15) {
         enterRoom(currentRoom.doors.left, "right");
         return;
       }
-      if (currentRoom.doors.right && player.x > ROOM_W - T - 8) {
+      if (currentRoom.doors.right && player.x >= maxX - 3 && mv.x > 0.15) {
         enterRoom(currentRoom.doors.right, "left");
         return;
       }
