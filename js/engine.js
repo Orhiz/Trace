@@ -269,6 +269,7 @@
   let particles = [];
   let transTimer = 0;
   let roomGrace = 0;
+  let doorCooldown = 0;
   let shakeTimer = 0;
   let shakeMag = 0;
   let hitStop = 0;
@@ -375,6 +376,7 @@
     particles = [];
     transTimer = 0.2;
     roomGrace = 0.55;
+    doorCooldown = 0.35;
 
     if (player.hasRhoAias) player.rhoAiasActive = true;
 
@@ -609,6 +611,7 @@
     elapsed += dt;
     if (transTimer > 0) transTimer = Math.max(0, transTimer - dt);
     if (roomGrace > 0) roomGrace = Math.max(0, roomGrace - dt);
+    if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
     if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
     if (hitStop > 0) {
       hitStop = Math.max(0, hitStop - dt);
@@ -627,30 +630,28 @@
     // Room wall bounds (allow entering open door slots!)
     const midX = ROOM_W * 0.5;
     const midY = ROOM_H * 0.5;
-    const inHorzDoor = Math.abs(player.y - midY) < T * 0.56;
-    const inVertDoor = Math.abs(player.x - midX) < T * 0.56;
+    const inHorzDoor = Math.abs(player.y - midY) < T * 0.65;
+    const inVertDoor = Math.abs(player.x - midX) < T * 0.65;
 
     const minX = T + player.radius;
     const maxX = ROOM_W - T - player.radius;
     const minY = T + player.radius;
     const maxY = ROOM_H - T - player.radius;
 
-    if (currentRoom.cleared && inVertDoor) {
-      if (currentRoom.doors.top && player.y <= minY + 3 && mv.y < -0.15) {
+    if (currentRoom.cleared && doorCooldown <= 0) {
+      if (inVertDoor && currentRoom.doors.top && player.y <= minY + 10) {
         enterRoom(currentRoom.doors.top, "bottom");
         return;
       }
-      if (currentRoom.doors.bottom && player.y >= maxY - 3 && mv.y > 0.15) {
+      if (inVertDoor && currentRoom.doors.bottom && player.y >= maxY - 10) {
         enterRoom(currentRoom.doors.bottom, "top");
         return;
       }
-    }
-    if (currentRoom.cleared && inHorzDoor) {
-      if (currentRoom.doors.left && player.x <= minX + 3 && mv.x < -0.15) {
+      if (inHorzDoor && currentRoom.doors.left && player.x <= minX + 10) {
         enterRoom(currentRoom.doors.left, "right");
         return;
       }
-      if (currentRoom.doors.right && player.x >= maxX - 3 && mv.x > 0.15) {
+      if (inHorzDoor && currentRoom.doors.right && player.x >= maxX - 10) {
         enterRoom(currentRoom.doors.right, "left");
         return;
       }
