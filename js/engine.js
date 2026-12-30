@@ -1,1566 +1,1891 @@
-(function () {
-  "use strict";
+/* TRACE ON: Fuyuki Sanctum — Core Gameplay Engine
+ * Fixed-clamped loop (dt <= 0.05s), Isaac-style dead-end floor generator,
+ * twin-stick pointerId controls (zero left/right hand swapping),
+ * Archer combat (Kanshou/Bakuya + Overedge + Step + Caladbolg II + UBW),
+ * enemy steering & telegraphed bosses, auto-save on room/visibility loss.
+ */
+(function (global) {
+  'use strict';
 
-  const DATA = window.GAME_DATA;
-  const ART = window.GameArt;
-  const AUDIO = window.GameAudio;
-  const SAVE = window.GameSave;
+  var D = global.DATA;
+  var ROOM = D.ROOM;
+  var Save = global.Save;
+  var Art = global.Art;
 
-  const T = DATA.TILE_SIZE;
-  const COLS = DATA.ROOM_COLS;
-  const ROWS = DATA.ROOM_ROWS;
-  const ROOM_W = COLS * T;
-  const ROOM_H = ROWS * T;
+  var canvas = null;
+  var ctx = null;
+  var minimapCanvas = null;
+  var minimapCtx = null;
 
-  const DIRS = [
-    { name: "top", dx: 0, dy: -1, opp: "bottom" },
-    { name: "bottom", dx: 0, dy: 1, opp: "top" },
-    { name: "left", dx: -1, dy: 0, opp: "right" },
-    { name: "right", dx: 1, dy: 0, opp: "left" }
-  ];
+  var callbacks = {
+    onHudUpdate: function () {},
+    onToast: function () {},
+    onRunEnd: function () {},
+    onPauseChange: function () {}
+  };
 
-  function roomKey(gx, gy) {
-    return gx + "," + gy;
+  // Screen & adaptive viewport transform
+  var viewW = 360;
+  var viewH = 640;
+  var dpr = 1;
+  var roomScale = 1;
+  var roomOffX = 0;
+  var roomOffY = 0;
+
+  // Game loop state
+  var rafId = 0;
+  var lastTime = 0;
+  var running = false;
+  var paused = false;
+  var simTime = 0;
+  var hitstop = 0;
+  var shakeTime = 0;
+  var shakeMag = 0;
+  var fadeAlpha = 0;
+  var fpsEst = 60;
+
+  // Active run state
+  var run = null;
+
+  // Input state (strict pointerId isolation so sticks NEVER swap hands!)
+  var keys = {};
+  var moveStick = { id: null, startX: 0, startY: 0, dx: 0, dy: 0, active: false };
+  var aimStick = { id: null, startX: 0, startY: 0, dx: 0, dy: 0, active: false };
+  var mouseAim = { active: false, x: 0, y: 0 };
+
+  // Dynamic UI element references updated lightly for sticks/cooldowns
+  var uiRefs = {};
+
+  function randRange(a, b) {
+    return a + Math.random() * (b - a);
+  }
+
+  function randInt(a, b) {
+    return Math.floor(randRange(a, b + 1));
+  }
+
+  function pick(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
   }
 
   function clamp(v, min, max) {
-    return Math.max(min, Math.min(max, v));
+    return v < min ? min : v > max ? max : v;
   }
 
   function dist(ax, ay, bx, by) {
-    const dx = bx - ax;
-    const dy = by - ay;
-    return Math.sqrt(dx * dx + dy * dy);
+    return Math.hypot(bx - ax, by - ay);
   }
 
-  function randRange(min, max) {
-    return min + Math.random() * (max - min);
+  function roomKey(gx, gy) {
+    return gx + ',' + gy;
   }
 
-  function randItem(pool, usedIds) {
-    const avail = pool.filter(function (it) { return !usedIds[it.id]; });
-    const src = avail.length ? avail : pool;
-    return src[Math.floor(Math.random() * src.length)];
+  function getFloorTheme(floorNum) {
+    var idx = ((floorNum - 1) % D.FLOORS.length);
+    return D.FLOORS[idx];
   }
 
-  function rollWeighted(weights) {
-    const keysList = Object.keys(weights);
-    let total = 0;
-    for (let i = 0; i < keysList.length; i++) total += weights[keysList[i]];
-    let r = Math.random() * total;
-    for (let i = 0; i < keysList.length; i++) {
-      r -= weights[keysList[i]];
-      if (r <= 0) return keysList[i];
-    }
-    return keysList[0];
+  function getAscensionMult(floorNum, asc) {
+    return 1 + (floorNum - 1) * 0.24 + asc * 0.35;
   }
 
-  // ---------- Procedural Isaac-style Tree Dungeon Generator ----------
-  function generateFloor(floorNum, usedItemIds) {
-    const targetRooms = clamp(6 + floorNum, 7, 11);
-    const rooms = {};
-    const list = [];
+  // ---------- Isaac-Style Dead-End Tree Floor Generator ----------
+  function buildFloor(floorNum, ownedItemIds) {
+    var theme = getFloorTheme(floorNum);
+    var targetCount = theme.roomCount + Math.min(3, Math.floor((floorNum - 1) / 3));
+    var grid = {};
+    var order = [];
+    var dirs = [
+      { k: 'N', dx: 0, dy: -1, opp: 'S' },
+      { k: 'S', dx: 0, dy: 1, opp: 'N' },
+      { k: 'E', dx: 1, dy: 0, opp: 'W' },
+      { k: 'W', dx: -1, dy: 0, opp: 'E' }
+    ];
 
-    function makeRoom(gx, gy, depth) {
-      const r = {
+    function addRoom(gx, gy) {
+      var k = roomKey(gx, gy);
+      if (grid[k]) return grid[k];
+      var r = {
+        key: k,
         gx: gx,
         gy: gy,
-        key: roomKey(gx, gy),
-        depth: depth,
-        type: "normal",
-        doors: { top: null, bottom: null, left: null, right: null },
+        type: 'combat',
+        doors: {},
         visited: false,
         cleared: false,
-        locked: false,
-        forcedOpen: false,
-        obstacles: [],
-        enemies: [],
+        templateId: pick(D.ROOM_TEMPLATES).id,
+        packIndex: randInt(0, D.ENCOUNTER_PACKS.length - 1),
+        urns: [],
         pickups: [],
-        scorchMarks: [],
-        pedestal: null,
-        portal: null
+        pedestals: [],
+        stairs: false
       };
-      rooms[r.key] = r;
-      list.push(r);
+      grid[k] = r;
+      order.push(r);
       return r;
     }
 
-    const start = makeRoom(0, 0, 0);
-    start.type = "start";
+    var start = addRoom(0, 0);
+    start.type = 'start';
     start.visited = true;
     start.cleared = true;
+    start.templateId = 'open';
 
-    let guard = 0;
-    while (list.length < targetRooms && guard < 200) {
-      guard++;
-      const base = list[Math.floor(Math.random() * list.length)];
-      const dir = DIRS[Math.floor(Math.random() * DIRS.length)];
-      const nx = base.gx + dir.dx;
-      const ny = base.gy + dir.dy;
-      const k = roomKey(nx, ny);
-      if (rooms[k]) continue;
-
-      // Avoid forming loops: new cell must have exactly 1 existing neighbor
-      let neighbors = 0;
-      for (let i = 0; i < DIRS.length; i++) {
-        if (rooms[roomKey(nx + DIRS[i].dx, ny + DIRS[i].dy)]) neighbors++;
+    function neighborCount(gx, gy) {
+      var n = 0;
+      for (var i = 0; i < dirs.length; i++) {
+        if (grid[roomKey(gx + dirs[i].dx, gy + dirs[i].dy)]) n++;
       }
-      if (neighbors !== 1) continue;
-
-      const nr = makeRoom(nx, ny, base.depth + 1);
-      base.doors[dir.name] = nr.key;
-      nr.doors[dir.opp] = base.key;
+      return n;
     }
 
-    // Assign dead-end Boss Room (farthest) & Treasure Room
-    const deadEnds = list.filter(function (r) {
-      if (r.type === "start") return false;
-      let count = 0;
-      for (let i = 0; i < DIRS.length; i++) {
-        if (r.doors[DIRS[i].name]) count++;
-      }
-      return count === 1;
+    var guard = 0;
+    while (order.length < targetCount && guard < 240) {
+      guard++;
+      var base = pick(order);
+      var d = pick(dirs);
+      var nx = base.gx + d.dx;
+      var ny = base.gy + d.dy;
+      if (grid[roomKey(nx, ny)]) continue;
+      // Avoid dense 2x2 loops so dead-end rooms stay authentic to Isaac
+      if (neighborCount(nx, ny) > 1) continue;
+      if (Math.abs(nx) > 4 || Math.abs(ny) > 3) continue;
+      addRoom(nx, ny);
+    }
+
+    // Link adjacent rooms bidirectionally
+    order.forEach(function (r) {
+      dirs.forEach(function (d) {
+        var nk = roomKey(r.gx + d.dx, r.gy + d.dy);
+        if (grid[nk]) r.doors[d.k] = nk;
+      });
     });
 
-    deadEnds.sort(function (a, b) { return b.depth - a.depth; });
-    const bossRoom = deadEnds[0] || list[list.length - 1];
-    bossRoom.type = "boss";
-
-    let treasureRoom = null;
-    for (let i = 1; i < deadEnds.length; i++) {
-      if (deadEnds[i] !== bossRoom) {
-        treasureRoom = deadEnds[i];
-        break;
-      }
-    }
-    if (!treasureRoom) {
-      treasureRoom = list.find(function (r) { return r.type === "normal"; }) || start;
-    }
-    if (treasureRoom && treasureRoom.type !== "start") {
-      treasureRoom.type = "treasure";
-      treasureRoom.cleared = true;
-      treasureRoom.locked = true;
-      const chosen = randItem(DATA.ITEMS, usedItemIds);
-      usedItemIds[chosen.id] = true;
-      treasureRoom.pedestal = {
-        x: ROOM_W * 0.5,
-        y: ROOM_H * 0.5,
-        item: chosen
-      };
-    }
-
-    // Populate obstacle layouts and enemy waves
-    for (let i = 0; i < list.length; i++) {
-      const r = list[i];
-      if (r.type !== "normal") continue;
-      const layout = DATA.ROOM_LAYOUTS[Math.floor(Math.random() * DATA.ROOM_LAYOUTS.length)];
-      r.obstacles = layout.map(function (pair) {
-        return { x: pair[0] * T, y: pair[1] * T, w: T, h: T };
-      });
-      populateNormalRoom(r, floorNum);
-    }
-
-    return { rooms: rooms, list: list, startKey: start.key };
-  }
-
-  function populateNormalRoom(room, floorNum) {
-    const count = clamp(2 + Math.floor(floorNum * 0.8) + Math.floor(Math.random() * 2), 2, 6);
-    const types = floorNum === 1 ? ["skeleton", "skeleton", "wisp"] : ["skeleton", "wisp", "golem"];
-
-    for (let i = 0; i < count; i++) {
-      const t = types[Math.floor(Math.random() * types.length)];
-      const spec = DATA.ENEMIES[t];
-      const pos = pickSafeSpawn(room, spec.radius);
-      room.enemies.push({
-        type: t,
-        x: pos.x,
-        y: pos.y,
-        vx: 0,
-        vy: 0,
-        hp: Math.round(spec.hp * (1 + (floorNum - 1) * 0.25)),
-        maxHp: Math.round(spec.hp * (1 + (floorNum - 1) * 0.25)),
-        speed: spec.speed,
-        radius: spec.radius,
-        fireTimer: randRange(0.9, spec.fireCooldown || 2.2),
-        telegraph: 0,
-        hitFlash: 0,
-        facing: 1,
-        seed: Math.random() * 10,
-        score: spec.score
+    // Gather dead-ends (excluding start)
+    function getDeadEnds() {
+      return order.filter(function (r) {
+        return r.type !== 'start' && Object.keys(r.doors).length === 1;
       });
     }
-  }
 
-  function populateBossRoom(room, floorNum) {
-    const spec = DATA.BOSS.lancer;
-    const maxHp = spec.hp + (floorNum - 1) * spec.hpPerFloor;
-    room.enemies = [{
-      type: "lancer",
-      isBoss: true,
-      name: spec.name,
-      x: ROOM_W * 0.5,
-      y: ROOM_H * 0.36,
-      vx: 0,
-      vy: 0,
-      hp: maxHp,
-      maxHp: maxHp,
-      speed: spec.speed,
-      radius: spec.radius,
-      phase: "stalk",
-      phaseTimer: 1.5,
-      dashDirX: 0,
-      dashDirY: 1,
-      spearAngle: Math.PI * 0.5,
-      hitFlash: 0,
-      facing: 1,
-      seed: 1,
-      score: spec.score
-    }];
-  }
+    var deadEnds = getDeadEnds();
+    // Ensure at least 3 dead ends for boss / treasure / shop
+    var extraGuard = 0;
+    while (deadEnds.length < 3 && extraGuard < 60) {
+      extraGuard++;
+      var parent = pick(order);
+      var dd = pick(dirs);
+      var ex = parent.gx + dd.dx;
+      var ey = parent.gy + dd.dy;
+      if (grid[roomKey(ex, ey)]) continue;
+      if (neighborCount(ex, ey) !== 1) continue;
+      var added = addRoom(ex, ey);
+      added.doors[dd.opp] = parent.key;
+      parent.doors[dd.k] = added.key;
+      deadEnds = getDeadEnds();
+    }
 
-  function pickSafeSpawn(room, rad) {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const x = randRange(T * 2.1, ROOM_W - T * 2.1);
-      const y = randRange(T * 2.1, ROOM_H - T * 2.1);
-      let ok = true;
-      for (let i = 0; i < room.obstacles.length; i++) {
-        const o = room.obstacles[i];
-        if (x + rad + 8 > o.x && x - rad - 8 < o.x + o.w && y + rad + 8 > o.y && y - rad - 8 < o.y + o.h) {
-          ok = false;
-          break;
-        }
+    // Boss = furthest dead-end from (0,0)
+    deadEnds.sort(function (a, b) {
+      return (Math.abs(b.gx) + Math.abs(b.gy)) - (Math.abs(a.gx) + Math.abs(a.gy));
+    });
+
+    if (deadEnds[0]) {
+      deadEnds[0].type = 'boss';
+      deadEnds[0].templateId = 'open';
+    }
+    if (deadEnds[1]) {
+      deadEnds[1].type = 'treasure';
+      deadEnds[1].templateId = 'open';
+      deadEnds[1].cleared = true;
+    }
+    if (deadEnds[2]) {
+      deadEnds[2].type = 'shop';
+      deadEnds[2].templateId = 'open';
+      deadEnds[2].cleared = true;
+    }
+
+    // Populate urns, treasure relic, and shop stock
+    var pool = D.ITEM_IDS.filter(function (id) {
+      return ownedItemIds.indexOf(id) === -1;
+    });
+    if (!pool.length) pool = D.ITEM_IDS.slice();
+
+    order.forEach(function (r) {
+      var tpl = findTemplate(r.templateId);
+      if (r.type === 'combat' || r.type === 'start') {
+        r.urns = tpl.urns.map(function (pt, idx) {
+          return {
+            id: r.key + '_u' + idx,
+            x: ROOM.MIN_X + (pt[0] - 0.5) * 59.7,
+            y: ROOM.MIN_Y + (pt[1] - 0.5) * 59.5,
+            hp: 2,
+            alive: true
+          };
+        });
       }
-      if (ok) return { x: x, y: y };
-    }
-    return { x: ROOM_W * 0.5, y: ROOM_H * 0.5 };
-  }
+      if (r.type === 'treasure') {
+        var tid = pick(pool);
+        var item = D.ITEMS[tid];
+        pool = pool.filter(function (id) { return id !== tid; });
+        r.pedestals.push({
+          id: 'tr_' + floorNum,
+          itemId: item.id,
+          name: item.name,
+          desc: item.desc,
+          color: item.color,
+          price: 0,
+          isConsumable: false,
+          x: ROOM.W * 0.5,
+          y: ROOM.H * 0.5,
+          taken: false
+        });
+      } else if (r.type === 'shop') {
+        var shopRelicId = pool.length ? pick(pool) : pick(D.ITEM_IDS);
+        var sItem = D.ITEMS[shopRelicId];
+        r.pedestals.push({
+          id: 'sh_r_' + floorNum,
+          itemId: sItem.id,
+          name: sItem.name,
+          desc: sItem.desc,
+          color: sItem.color,
+          price: sItem.price,
+          isConsumable: false,
+          x: ROOM.W * 0.5 - 150,
+          y: ROOM.H * 0.5,
+          taken: false
+        });
+        var c1 = D.SHOP_CONSUMABLES[0];
+        var c2 = Math.random() < 0.55 ? D.SHOP_CONSUMABLES[1] : D.SHOP_CONSUMABLES[2];
+        r.pedestals.push({
+          id: 'sh_c1_' + floorNum,
+          itemId: c1.id,
+          name: c1.name,
+          desc: c1.desc,
+          color: c1.color,
+          price: c1.price,
+          isConsumable: true,
+          x: ROOM.W * 0.5,
+          y: ROOM.H * 0.5,
+          taken: false
+        });
+        r.pedestals.push({
+          id: 'sh_c2_' + floorNum,
+          itemId: c2.id,
+          name: c2.name,
+          desc: c2.desc,
+          color: c2.color,
+          price: c2.price,
+          isConsumable: true,
+          x: ROOM.W * 0.5 + 150,
+          y: ROOM.H * 0.5,
+          taken: false
+        });
+      }
+    });
 
-  function resolveCircleRect(ent, rx, ry, rw, rh) {
-    const nearestX = clamp(ent.x, rx, rx + rw);
-    const nearestY = clamp(ent.y, ry, ry + rh);
-    const dx = ent.x - nearestX;
-    const dy = ent.y - nearestY;
-    const d2 = dx * dx + dy * dy;
-    if (d2 >= ent.radius * ent.radius) return false;
-    const d = Math.sqrt(d2);
-    if (d > 0.0001) {
-      const push = ent.radius - d;
-      ent.x += (dx / d) * push;
-      ent.y += (dy / d) * push;
-    } else {
-      ent.y -= ent.radius;
-    }
-    return true;
-  }
-
-  function pointInRect(px, py, rad, o) {
-    return px + rad > o.x && px - rad < o.x + o.w && py + rad > o.y && py - rad < o.y + o.h;
-  }
-
-  // ---------- Engine State ----------
-  let canvas = null;
-  let ctx = null;
-  let cb = {};
-  let rafId = 0;
-  let lastTime = 0;
-  let elapsed = 0;
-  let state = "title"; // 'title' | 'playing' | 'paused' | 'gameover'
-
-  let viewW = 390;
-  let viewH = 844;
-  let dpr = 1;
-  let roomScale = 0.55;
-  let roomOffX = 0;
-  let roomOffY = 0;
-
-  let floorNum = 1;
-  let score = 0;
-  let kills = 0;
-  let usedItems = {};
-  let floorData = null;
-  let currentRoom = null;
-  let player = null;
-  let playerShots = [];
-  let enemyShots = [];
-  let particles = [];
-  let activeBombs = [];
-  let transTimer = 0;
-  let roomGrace = 0;
-  let doorCooldown = 0;
-  let lockToastCooldown = 0;
-  let lastArrowKey = null;
-  let shakeTimer = 0;
-  let shakeMag = 0;
-  let hitStop = 0;
-  let minimapDirty = true;
-  let hudAccum = 0;
-
-  // Input state
-  const keys = {};
-  const touchMove = { id: null, ox: 0, oy: 0, x: 0, y: 0, vx: 0, vy: 0 };
-  const touchAim = { id: null, ox: 0, oy: 0, x: 0, y: 0, vx: 0, vy: 0 };
-
-  function createPlayer() {
-    const base = DATA.PLAYER;
     return {
-      x: ROOM_W * 0.5,
-      y: ROOM_H * 0.5,
-      vx: 0,
-      vy: 0,
-      radius: base.radius,
-      hp: base.maxHp,
-      maxHp: base.maxHp,
-      speed: base.speed,
-      damage: base.damage,
-      fireRate: base.fireRate,
-      shotSpeed: base.shotSpeed,
-      range: base.range,
-      shotScale: 1,
-      fireCooldown: 0,
-      bladeParity: 0,
-      invuln: 0,
-      facing: 1,
-      moving: false,
-      shards: 0,
-      keys: base.startKeys || 0,
-      bombs: base.startBombs || 1,
-      twinShot: false,
-      pierce: false,
-      hasRhoAias: false,
-      rhoAiasActive: false,
-      activeCharge: base.activeMaxCharge,
-      activeMaxCharge: base.activeMaxCharge,
-      ubwTimer: 0,
-      ubwVolleyTimer: 0,
-      items: []
+      floorNum: floorNum,
+      rooms: grid,
+      startKey: start.key
     };
   }
 
-  function resize() {
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    viewW = Math.max(300, rect.width || window.innerWidth);
-    viewH = Math.max(300, rect.height || window.innerHeight);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    canvas.width = Math.floor(viewW * dpr);
-    canvas.height = Math.floor(viewH * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const isPortrait = viewH > viewW * 1.08;
-    const padX = isPortrait ? 8 : 36;
-    const topReserve = isPortrait ? 88 : 54;
-    const botReserve = isPortrait ? 210 : 72;
-
-    const availW = Math.max(220, viewW - padX * 2);
-    const availH = Math.max(180, viewH - topReserve - botReserve);
-    roomScale = Math.min(availW / ROOM_W, availH / ROOM_H);
-
-    roomOffX = Math.floor((viewW - ROOM_W * roomScale) * 0.5);
-    roomOffY = Math.floor(topReserve + (availH - ROOM_H * roomScale) * (isPortrait ? 0.3 : 0.5));
-  }
-
-  function spawnParticles(x, y, color, count, speed) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = randRange(speed * 0.35, speed);
-      particles.push({
-        x: x,
-        y: y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        life: randRange(0.2, 0.42),
-        maxLife: 0.42,
-        color: color,
-        size: randRange(2.5, 5.5)
-      });
+  function findTemplate(id) {
+    for (var i = 0; i < D.ROOM_TEMPLATES.length; i++) {
+      if (D.ROOM_TEMPLATES[i].id === id) return D.ROOM_TEMPLATES[i];
     }
+    return D.ROOM_TEMPLATES[0];
   }
 
-  function addShake(mag, dur) {
-    shakeMag = Math.max(shakeMag, mag);
-    shakeTimer = Math.max(shakeTimer, dur);
+  function getPillars(room) {
+    var tpl = findTemplate(room.templateId);
+    var out = [];
+    for (var i = 0; i < tpl.pillars.length; i++) {
+      var pt = tpl.pillars[i];
+      var cx = ROOM.MIN_X + (pt[0] - 0.5) * 59.7;
+      var cy = ROOM.MIN_Y + (pt[1] - 0.5) * 59.5;
+      out.push({ x: cx - 24, y: cy - 24, w: 48, h: 48 });
+    }
+    return out;
   }
 
-  function notifyHud(forceMap) {
-    if (forceMap) minimapDirty = true;
-    if (cb.onHudUpdate) cb.onHudUpdate(getSnapshot());
+  // ---------- Run Lifecycle ----------
+  function makeFreshPlayer() {
+    var b = D.ARCHER_BASE;
+    return {
+      x: ROOM.W * 0.5,
+      y: ROOM.H * 0.5,
+      vx: 0,
+      vy: 0,
+      hp: b.maxHp,
+      maxHp: b.maxHp,
+      wardHp: b.wardHp,
+      speed: b.speed,
+      accel: b.accel,
+      decel: b.decel,
+      radius: b.radius,
+      damage: b.damage,
+      fireRate: b.fireRate,
+      shotSpeed: b.shotSpeed,
+      range: b.range,
+      shotSize: b.shotSize,
+      shotCount: b.shotCount,
+      pierce: b.pierce,
+      homing: b.homing,
+      curseSlow: b.curseSlow,
+      stepDist: b.stepDist,
+      stepDuration: b.stepDuration,
+      stepIframes: b.stepIframes,
+      stepCooldown: b.stepCooldown,
+      stepCdTimer: 0,
+      stepTimer: 0,
+      stepDirX: 0,
+      stepDirY: 0,
+      npMaxCharges: b.npMaxCharges,
+      npCharges: b.npCharges,
+      npDamage: b.npDamage,
+      npSplash: b.npSplash,
+      qp: 0,
+      aimAngle: -Math.PI * 0.5,
+      fireTimer: 0,
+      shotSeq: 0,
+      invuln: 0,
+      hasUbw: false,
+      ubwLevel: 0,
+      ubwTimer: 5.5,
+      ubwOrbs: [],
+      items: [],
+      showAimLine: false
+    };
   }
 
-  function enterRoom(key, entrySide) {
-    const r = floorData.rooms[key];
-    if (!r) return;
-    currentRoom = r;
-    r.visited = true;
-    playerShots = [];
-    enemyShots = [];
-    particles = [];
-    activeBombs = [];
-    transTimer = 0.2;
-    roomGrace = 0.55;
-    doorCooldown = 0.35;
+  function startNewRun(ascension, carryPlayer) {
+    Save.unlockAudio();
+    var asc = ascension || 0;
+    var p = carryPlayer || makeFreshPlayer();
+    p.x = ROOM.W * 0.5;
+    p.y = ROOM.H * 0.5;
+    p.vx = 0;
+    p.vy = 0;
+    p.stepTimer = 0;
+    p.invuln = 0.6;
+    if (carryPlayer) {
+      p.hp = Math.min(p.maxHp, p.hp + 2);
+      p.npCharges = p.npMaxCharges;
+    }
 
-    if (player.hasRhoAias) player.rhoAiasActive = true;
+    var floorNum = carryPlayer ? run.floorNum + 1 : 1;
+    var floorData = buildFloor(floorNum, p.items);
+    run = {
+      version: 1,
+      floorNum: floorNum,
+      ascension: asc,
+      score: carryPlayer ? run.score : 0,
+      roomsCleared: carryPlayer ? run.roomsCleared : 0,
+      floorData: floorData,
+      roomKey: floorData.startKey,
+      player: p,
+      doorLock: 0.4,
+      enemies: [],
+      boss: null,
+      projectiles: [],
+      particles: [],
+      floatTexts: [],
+      activePillars: []
+    };
 
-    if (entrySide === "top") {
-      player.x = ROOM_W * 0.5;
-      player.y = T * 1.65;
-    } else if (entrySide === "bottom") {
-      player.x = ROOM_W * 0.5;
-      player.y = ROOM_H - T * 1.65;
-    } else if (entrySide === "left") {
-      player.x = T * 1.65;
-      player.y = ROOM_H * 0.5;
-    } else if (entrySide === "right") {
-      player.x = ROOM_W - T * 1.65;
-      player.y = ROOM_H * 0.5;
+    enterRoom(floorData.startKey, null, true);
+    running = true;
+    paused = false;
+    fadeAlpha = 0.8;
+    persistRun();
+    notifyHud();
+    if (floorNum === 1) {
+      callbacks.onToast('Floor 1: ' + getFloorTheme(floorNum).name);
     } else {
-      player.x = ROOM_W * 0.5;
-      player.y = ROOM_H * 0.5;
-    }
-
-    if (r.type === "boss" && !r.cleared && r.enemies.length === 0) {
-      populateBossRoom(r, floorNum);
-      AUDIO.play("doorLock");
-      if (cb.onToast) cb.onToast("BOSS ROOM", "Defeat Lancer (Cú Chulainn)");
-    } else if (!r.cleared && r.enemies.length > 0) {
-      AUDIO.play("doorLock");
-    }
-
-    notifyHud(true);
-  }
-
-  function startFloor(num) {
-    floorNum = num;
-    floorData = generateFloor(floorNum, usedItems);
-    enterRoom(floorData.startKey, null);
-    if (cb.onFloorChange) cb.onFloorChange(floorNum);
-    if (cb.onToast) {
-      cb.onToast("FLOOR " + floorNum, floorNum === 1 ? "Fuyuki Ruins" : "Deeper Leyline");
+      callbacks.onToast('Floor ' + floorNum + ': ' + getFloorTheme(floorNum).name);
     }
   }
 
-  function startNewRun() {
-    AUDIO.unlock();
-    score = 0;
-    kills = 0;
-    usedItems = {};
-    player = createPlayer();
-    resetTouches();
-    state = "playing";
-    startFloor(1);
-    notifyHud(true);
-  }
-
-  function resetTouches() {
-    touchMove.id = null;
-    touchMove.vx = 0;
-    touchMove.vy = 0;
-    touchAim.id = null;
-    touchAim.vx = 0;
-    touchAim.vy = 0;
-  }
-
-  function triggerNP() {
-    if (state !== "playing" || !player) return;
-    if (player.activeCharge < player.activeMaxCharge) return;
-    player.activeCharge = 0;
-    player.ubwTimer = 4.6;
-    player.ubwVolleyTimer = 0;
-    AUDIO.play("np");
-    addShake(7, 0.25);
-    fireRadialBlades(12, player.damage * 1.15);
-    if (cb.onToast) cb.onToast("TRACE ON", "Unlimited Blade Works!");
-    notifyHud(false);
-  }
-
-  function fireRadialBlades(count, dmg) {
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + elapsed * 0.4;
-      playerShots.push({
-        x: player.x + Math.cos(a) * 14,
-        y: player.y + Math.sin(a) * 14,
-        vx: Math.cos(a) * 460,
-        vy: Math.sin(a) * 460,
-        angle: a,
-        damage: dmg,
-        life: 0.95,
-        radius: 9,
-        scale: 1.08,
-        kind: "ubw",
-        pierce: true,
-        hitIds: []
-      });
-    }
-  }
-
-  function firePlayerShot(ax, ay) {
-    const len = Math.sqrt(ax * ax + ay * ay);
-    if (len < 0.01) return;
-    const dx = ax / len;
-    const dy = ay / len;
-    const baseAngle = Math.atan2(dy, dx);
-    const rate = player.ubwTimer > 0 ? player.fireRate * 1.55 : player.fireRate;
-    player.fireCooldown = 1 / rate;
-    player.facing = dx >= 0 ? 1 : -1;
-
-    const perpX = -dy;
-    const perpY = dx;
-    const laneOffsets = player.twinShot ? [-10, 10] : [0];
-    for (let i = 0; i < laneOffsets.length; i++) {
-      const off = laneOffsets[i];
-      const variant = (player.bladeParity + i) % 2;
-      playerShots.push({
-        x: player.x + dx * 14 + perpX * off,
-        y: player.y + dy * 14 + perpY * off,
-        vx: dx * player.shotSpeed + player.vx * 0.22,
-        vy: dy * player.shotSpeed + player.vy * 0.22,
-        angle: baseAngle,
-        damage: player.damage,
-        life: player.range / player.shotSpeed,
-        radius: 8 * player.shotScale,
-        scale: player.shotScale,
-        variant: variant,
-        pierce: player.pierce,
-        hitIds: []
-      });
-    }
-    player.bladeParity = (player.bladeParity + 1) % 2;
-    AUDIO.play("shoot");
-  }
-
-  function damagePlayer(amount) {
-    if (!player || player.invuln > 0 || state !== "playing") return;
-    if (player.hasRhoAias && player.rhoAiasActive) {
-      player.rhoAiasActive = false;
-      player.invuln = 1.0;
-      AUDIO.play("aias");
-      addShake(5, 0.15);
-      spawnParticles(player.x, player.y, "#f06595", 14, 190);
-      if (cb.onToast) cb.onToast("RHO AIAS", "Attack deflected!");
-      notifyHud(false);
-      return;
-    }
-
-    player.hp = Math.max(0, player.hp - amount);
-    player.invuln = 1.15;
-    hitStop = 0.04;
-    addShake(8, 0.24);
-    AUDIO.play("playerHurt");
-    spawnParticles(player.x, player.y, "#e0314b", 12, 180);
-
-    if (player.hp <= 0) {
-      state = "gameover";
-      const summary = { floor: floorNum, score: score, kills: kills, shards: player.shards };
-      SAVE.recordRun(summary);
-      resetTouches();
-      if (cb.onGameOver) cb.onGameOver(summary);
-    }
-    notifyHud(false);
-  }
-
-  function spawnPickupAt(x, y, type) {
-    const px = clamp(x, T + 22, ROOM_W - T - 22);
-    const py = clamp(y, T + 22, ROOM_H - T - 22);
-    currentRoom.pickups.push({ type: type, x: px, y: py, seed: Math.random() * 6 });
-  }
-
-  function spawnWeightedDrop(x, y, weights) {
-    const picked = rollWeighted(weights);
-    if (picked === "bundle") {
-      spawnPickupAt(x - 18, y, rollWeighted(DATA.DROP_RATES.enemyWeights));
-      spawnPickupAt(x + 18, y, rollWeighted(DATA.DROP_RATES.enemyWeights));
-    } else {
-      spawnPickupAt(x, y, picked);
-    }
-  }
-
-  function killEnemyAt(ei) {
-    const e = currentRoom.enemies[ei];
-    if (!e) return;
-    score += e.score;
-    kills++;
-    AUDIO.play("enemyDie");
-    spawnParticles(e.x, e.y, e.isBoss ? "#ff6b6b" : "#ced4da", e.isBoss ? 26 : 12, e.isBoss ? 240 : 150);
-    if (e.isBoss) {
-      hitStop = 0.07;
-      addShake(10, 0.35);
-    } else if (Math.random() < DATA.DROP_RATES.enemyDropChance) {
-      spawnWeightedDrop(e.x, e.y, DATA.DROP_RATES.enemyWeights);
-    }
-    currentRoom.enemies.splice(ei, 1);
-    checkRoomCleared();
-  }
-
-  function placeBomb() {
-    if (state !== "playing" || !player || player.bombs <= 0) return;
-    player.bombs--;
-    activeBombs.push({
-      x: player.x,
-      y: player.y,
-      fuse: 1.55,
-      maxFuse: 1.55,
-      radius: 112,
-      damage: 55
-    });
-    AUDIO.play("bombPlace");
-    notifyHud(false);
-  }
-
-  function detonateBomb(bm) {
-    AUDIO.play("explode");
-    hitStop = 0.045;
-    addShake(11, 0.3);
-    spawnParticles(bm.x, bm.y, "#ff922b", 22, 240);
-    spawnParticles(bm.x, bm.y, "#fff3bf", 10, 170);
-    currentRoom.scorchMarks.push({ x: bm.x, y: bm.y, r: 44 });
-
-    // Destroy nearby stone obstacles
-    for (let i = currentRoom.obstacles.length - 1; i >= 0; i--) {
-      const o = currentRoom.obstacles[i];
-      const ocx = o.x + o.w * 0.5;
-      const ocy = o.y + o.h * 0.5;
-      if (dist(bm.x, bm.y, ocx, ocy) <= bm.radius + T * 0.42) {
-        spawnParticles(ocx, ocy, "#868e96", 10, 160);
-        currentRoom.obstacles.splice(i, 1);
-        if (Math.random() < DATA.DROP_RATES.rockDropChance) {
-          spawnWeightedDrop(ocx, ocy, DATA.DROP_RATES.rockWeights);
-        }
-      }
-    }
-
-    // Force open normal combat doors during combat (never skips Boss or Key-locked Relic rooms)
-    if (!currentRoom.cleared && currentRoom.type === "normal" && !currentRoom.forcedOpen) {
-      const midX = ROOM_W * 0.5;
-      const midY = ROOM_H * 0.5;
-      const doorPts = [
-        { name: "top", x: midX, y: T * 0.5 },
-        { name: "bottom", x: midX, y: ROOM_H - T * 0.5 },
-        { name: "left", x: T * 0.5, y: midY },
-        { name: "right", x: ROOM_W - T * 0.5, y: midY }
-      ];
-      for (let i = 0; i < doorPts.length; i++) {
-        const dp = doorPts[i];
-        if (currentRoom.doors[dp.name] && dist(bm.x, bm.y, dp.x, dp.y) <= bm.radius + T * 0.55) {
-          currentRoom.forcedOpen = true;
-          AUDIO.play("doorOpen");
-          if (cb.onToast) cb.onToast("DOOR BREACHED", "Escape path opened!");
-          break;
-        }
-      }
-    }
-
-    // Damage nearby enemies
-    for (let ei = currentRoom.enemies.length - 1; ei >= 0; ei--) {
-      const e = currentRoom.enemies[ei];
-      if (dist(bm.x, bm.y, e.x, e.y) <= bm.radius + e.radius) {
-        e.hp -= bm.damage;
-        e.hitFlash = 0.14;
-        if (e.hp <= 0) killEnemyAt(ei);
-      }
-    }
-
-    // Self-damage like classic Isaac bombs
-    if (dist(bm.x, bm.y, player.x, player.y) <= bm.radius * 0.78 + player.radius) {
-      damagePlayer(1);
-    }
-    notifyHud(false);
-  }
-
-  function tryEnterDoor(destKey, entrySide) {
-    const dest = floorData.rooms[destKey];
-    if (!dest) return false;
-    if (dest.locked) {
-      if (player.keys > 0) {
-        player.keys--;
-        dest.locked = false;
-        AUDIO.play("unlock");
-        if (cb.onToast) cb.onToast("RELIC UNLOCKED", "Spent 1 Mystic Key");
-        enterRoom(destKey, entrySide);
-        return true;
-      }
-      if (lockToastCooldown <= 0) {
-        lockToastCooldown = 1.2;
-        AUDIO.play("locked");
-        if (cb.onToast) cb.onToast("LOCKED", "Needs 1 Mystic Key");
-      }
-      doorCooldown = 0.25;
-      return false;
-    }
-    enterRoom(destKey, entrySide);
+  function resumeSavedRun(saved) {
+    if (!saved) return false;
+    Save.unlockAudio();
+    run = {
+      version: 1,
+      floorNum: saved.floorNum,
+      ascension: saved.ascension || 0,
+      score: saved.score || 0,
+      roomsCleared: saved.roomsCleared || 0,
+      floorData: saved.floorData,
+      roomKey: saved.roomKey,
+      player: Object.assign(makeFreshPlayer(), saved.player),
+      doorLock: 0.45,
+      enemies: [],
+      boss: null,
+      projectiles: [],
+      particles: [],
+      floatTexts: [],
+      activePillars: []
+    };
+    enterRoom(run.roomKey, null, true);
+    running = true;
+    paused = false;
+    fadeAlpha = 0.6;
+    notifyHud();
+    callbacks.onToast('Resumed Floor ' + run.floorNum);
     return true;
   }
 
-  function checkRoomCleared() {
-    if (currentRoom.cleared || currentRoom.enemies.length > 0) return;
-    currentRoom.cleared = true;
-    AUDIO.play("doorOpen");
-
-    if (player.activeCharge < player.activeMaxCharge) {
-      player.activeCharge++;
-    }
-
-    if (currentRoom.type === "boss") {
-      const reward = randItem(DATA.ITEMS, usedItems);
-      usedItems[reward.id] = true;
-      currentRoom.pedestal = {
-        x: ROOM_W * 0.5,
-        y: ROOM_H * 0.5 - 56,
-        item: reward
-      };
-      currentRoom.portal = {
-        x: ROOM_W * 0.5,
-        y: ROOM_H * 0.5 + 78,
-        grace: 0.9
-      };
-      if (cb.onToast) cb.onToast("LANCER DEFEATED", "Claim relic & enter the Grail!");
-      AUDIO.play("portal");
-    } else if (Math.random() < DATA.DROP_RATES.roomClearChance) {
-      spawnWeightedDrop(ROOM_W * 0.5, ROOM_H * 0.5, DATA.DROP_RATES.roomClearWeights);
-    }
-
-    notifyHud(true);
-  }
-
-  function readMoveVector() {
-    let mx = 0;
-    let my = 0;
-    if (touchMove.id !== null) {
-      mx = touchMove.vx;
-      my = touchMove.vy;
-    } else {
-      if (keys.KeyA) mx -= 1;
-      if (keys.KeyD) mx += 1;
-      if (keys.KeyW) my -= 1;
-      if (keys.KeyS) my += 1;
-      const len = Math.sqrt(mx * mx + my * my);
-      if (len > 1) { mx /= len; my /= len; }
-    }
-    return { x: mx, y: my };
-  }
-
-  function readAimVector() {
-    if (touchAim.id !== null) {
-      const len = Math.sqrt(touchAim.vx * touchAim.vx + touchAim.vy * touchAim.vy);
-      if (len > 0.22) {
-        if (Math.abs(touchAim.vx) >= Math.abs(touchAim.vy)) {
-          return { x: touchAim.vx >= 0 ? 1 : -1, y: 0 };
-        }
-        return { x: 0, y: touchAim.vy >= 0 ? 1 : -1 };
+  function persistRun() {
+    if (!run || !running) return;
+    Save.saveRun({
+      version: 1,
+      floorNum: run.floorNum,
+      ascension: run.ascension,
+      score: run.score,
+      roomsCleared: run.roomsCleared,
+      roomKey: run.roomKey,
+      floorData: run.floorData,
+      player: {
+        x: run.player.x,
+        y: run.player.y,
+        hp: run.player.hp,
+        maxHp: run.player.maxHp,
+        wardHp: run.player.wardHp,
+        speed: run.player.speed,
+        damage: run.player.damage,
+        fireRate: run.player.fireRate,
+        shotSpeed: run.player.shotSpeed,
+        range: run.player.range,
+        shotSize: run.player.shotSize,
+        shotCount: run.player.shotCount,
+        pierce: run.player.pierce,
+        homing: run.player.homing,
+        curseSlow: run.player.curseSlow,
+        stepDist: run.player.stepDist,
+        stepCooldown: run.player.stepCooldown,
+        npMaxCharges: run.player.npMaxCharges,
+        npCharges: run.player.npCharges,
+        npDamage: run.player.npDamage,
+        npSplash: run.player.npSplash,
+        qp: run.player.qp,
+        hasUbw: run.player.hasUbw,
+        ubwLevel: run.player.ubwLevel,
+        items: run.player.items
       }
-      return null;
-    }
-    if (lastArrowKey && keys[lastArrowKey]) {
-      if (lastArrowKey === "ArrowLeft") return { x: -1, y: 0 };
-      if (lastArrowKey === "ArrowRight") return { x: 1, y: 0 };
-      if (lastArrowKey === "ArrowUp") return { x: 0, y: -1 };
-      if (lastArrowKey === "ArrowDown") return { x: 0, y: 1 };
-    }
-    if (keys.ArrowLeft) return { x: -1, y: 0 };
-    if (keys.ArrowRight) return { x: 1, y: 0 };
-    if (keys.ArrowUp) return { x: 0, y: -1 };
-    if (keys.ArrowDown) return { x: 0, y: 1 };
-    return null;
+    });
   }
 
-  function update(dt) {
-    if (state !== "playing") return;
+  function currentRoom() {
+    return run && run.floorData.rooms[run.roomKey];
+  }
 
-    elapsed += dt;
-    if (transTimer > 0) transTimer = Math.max(0, transTimer - dt);
-    if (roomGrace > 0) roomGrace = Math.max(0, roomGrace - dt);
-    if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
-    if (lockToastCooldown > 0) lockToastCooldown = Math.max(0, lockToastCooldown - dt);
-    if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
-    if (hitStop > 0) {
-      hitStop = Math.max(0, hitStop - dt);
+  function enterRoom(nextKey, fromDir, silent) {
+    run.roomKey = nextKey;
+    var room = currentRoom();
+    room.visited = true;
+    run.activePillars = getPillars(room);
+    run.projectiles = [];
+    run.enemies = [];
+    run.boss = null;
+    run.doorLock = 0.38;
+
+    // Position Archer safely inset from opposite door
+    var p = run.player;
+    if (fromDir === 'N') { p.x = ROOM.W * 0.5; p.y = ROOM.MAX_Y - 38; }
+    else if (fromDir === 'S') { p.x = ROOM.W * 0.5; p.y = ROOM.MIN_Y + 38; }
+    else if (fromDir === 'W') { p.x = ROOM.MAX_X - 38; p.y = ROOM.H * 0.5; }
+    else if (fromDir === 'E') { p.x = ROOM.MIN_X + 38; p.y = ROOM.H * 0.5; }
+    else { p.x = ROOM.W * 0.5; p.y = ROOM.H * 0.5; }
+    p.vx = 0;
+    p.vy = 0;
+
+    // Spawn encounters if room not yet cleared
+    var mult = getAscensionMult(run.floorNum, run.ascension);
+    if (!room.cleared && room.type === 'combat') {
+      var pack = D.ENCOUNTER_PACKS[room.packIndex % D.ENCOUNTER_PACKS.length];
+      pack.forEach(function (sp, idx) {
+        spawnEnemy(sp.t, ROOM.MIN_X + sp.x * (ROOM.MAX_X - ROOM.MIN_X), ROOM.MIN_Y + sp.y * (ROOM.MAX_Y - ROOM.MIN_Y), mult, idx);
+      });
+    } else if (!room.cleared && room.type === 'boss') {
+      var theme = getFloorTheme(run.floorNum);
+      var bDef = D.BOSSES[theme.bossId];
+      run.boss = {
+        bossId: bDef.id,
+        name: bDef.name,
+        x: ROOM.W * 0.5,
+        y: ROOM.H * 0.5 - 30,
+        vx: 0,
+        vy: 0,
+        radius: bDef.radius,
+        hp: Math.round(bDef.hp * mult),
+        maxHp: Math.round(bDef.hp * mult),
+        speed: bDef.speed,
+        aimAngle: Math.PI * 0.5,
+        phaseTimer: 1.6,
+        state: 'idle',
+        flash: 0,
+        telegraph: null,
+        summoned: false,
+        score: bDef.score,
+        slowTimer: 0
+      };
+      Save.SFX.bossSpawn();
+      callbacks.onToast(bDef.name);
+    }
+
+    if (!silent) {
+      fadeAlpha = 0.72;
+      persistRun();
+    }
+    notifyHud();
+  }
+
+  function spawnEnemy(kind, x, y, hpMult, seed) {
+    var def = D.ENEMIES[kind];
+    if (!def) return;
+    // Push away from spawn player if needed
+    var p = run.player;
+    if (dist(x, y, p.x, p.y) < 110) {
+      x = clamp(ROOM.W - x, ROOM.MIN_X + 42, ROOM.MAX_X - 42);
+      y = clamp(ROOM.H - y, ROOM.MIN_Y + 42, ROOM.MAX_Y - 42);
+    }
+    var hp = Math.round(def.hp * (hpMult || 1));
+    run.enemies.push({
+      kind: kind,
+      x: x,
+      y: y,
+      vx: 0,
+      vy: 0,
+      radius: def.radius,
+      hp: hp,
+      maxHp: hp,
+      speed: def.speed,
+      flying: !!def.flying,
+      splits: !!def.splits,
+      contactDmg: def.contactDmg,
+      aimAngle: 0,
+      fireCd: (def.fireCd || 2.4) * randRange(0.75, 1.25),
+      windupTimer: 0,
+      flash: 0,
+      slowTimer: 0,
+      score: def.score,
+      qpChance: def.qpChance,
+      dropChance: def.dropChance,
+      idSeed: (seed || 0) * 1.7 + Math.random() * 6
+    });
+  }
+
+  // ---------- Particles, Floating Numbers & Screen Feedback ----------
+  function spawnBurst(x, y, color, count, speedMax, size) {
+    for (var i = 0; i < count; i++) {
+      var a = randRange(0, Math.PI * 2);
+      var sp = randRange(speedMax * 0.25, speedMax);
+      run.particles.push({
+        x: x,
+        y: y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: randRange(0.18, 0.42),
+        maxLife: 0.42,
+        color: color,
+        r: size || randRange(2.5, 4.8)
+      });
+    }
+  }
+
+  function addFloatText(x, y, text, color) {
+    if (run.floatTexts.length > 20) run.floatTexts.shift();
+    run.floatTexts.push({ x: x, y: y, text: text, color: color || '#fff', life: 0.55 });
+  }
+
+  function triggerShake(mag, dur) {
+    if (Save.meta.reduceShake) return;
+    if (mag > shakeMag || dur > shakeTime) {
+      shakeMag = mag;
+      shakeTime = dur;
+    }
+  }
+
+  function triggerHitstop(dur) {
+    if (dur > hitstop) hitstop = Math.min(0.09, dur);
+  }
+
+  // ---------- Actions: Step Dodge & Caladbolg II ----------
+  function tryStep() {
+    if (!running || paused || !run) return;
+    var p = run.player;
+    if (p.stepCdTimer > 0 || p.stepTimer > 0) return;
+    var mv = getMoveInput();
+    var dx = mv.x;
+    var dy = mv.y;
+    if (Math.hypot(dx, dy) < 0.15) {
+      dx = Math.cos(p.aimAngle);
+      dy = Math.sin(p.aimAngle);
+    } else {
+      var l = Math.hypot(dx, dy);
+      dx /= l; dy /= l;
+    }
+    p.stepDirX = dx;
+    p.stepDirY = dy;
+    p.stepTimer = p.stepDuration;
+    p.stepCdTimer = p.stepCooldown;
+    p.invuln = Math.max(p.invuln, p.stepIframes);
+    Save.SFX.step();
+    spawnBurst(p.x, p.y, '#88d4e0', 7, 150, 3);
+  }
+
+  function findNearestTarget(x, y) {
+    var best = null;
+    var bestD = 9999;
+    for (var i = 0; i < run.enemies.length; i++) {
+      var e = run.enemies[i];
+      var d = dist(x, y, e.x, e.y);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    if (run.boss) {
+      var bd = dist(x, y, run.boss.x, run.boss.y);
+      if (bd < bestD) best = run.boss;
+    }
+    return best;
+  }
+
+  function tryFireNp() {
+    if (!running || paused || !run) return;
+    var p = run.player;
+    if (p.npCharges <= 0) {
+      callbacks.onToast('NP Empty — Clear rooms for charges');
+      return;
+    }
+    p.npCharges -= 1;
+
+    var angle = p.aimAngle;
+    if (!aimStick.active) {
+      var tgt = findNearestTarget(p.x, p.y);
+      if (tgt) angle = Math.atan2(tgt.y - p.y, tgt.x - p.x);
+    }
+    p.aimAngle = angle;
+
+    run.projectiles.push({
+      friendly: true,
+      isNp: true,
+      x: p.x + Math.cos(angle) * 20,
+      y: p.y + Math.sin(angle) * 20,
+      vx: Math.cos(angle) * 690,
+      vy: Math.sin(angle) * 690,
+      angle: angle,
+      radius: 14,
+      damage: p.npDamage,
+      life: 1.4,
+      pierce: 99,
+      hitIds: []
+    });
+
+    Save.SFX.npFire();
+    triggerShake(5, 0.16);
+    spawnBurst(p.x + Math.cos(angle) * 18, p.y + Math.sin(angle) * 18, '#b06cff', 12, 220, 4);
+    notifyHud();
+    persistRun();
+  }
+
+  function detonateNp(x, y, dmg, splashR) {
+    Save.SFX.npBoom();
+    triggerShake(10, 0.28);
+    triggerHitstop(0.065);
+    spawnBurst(x, y, '#d5a8ff', 22, 340, 5.5);
+    spawnBurst(x, y, '#ff7fb8', 16, 260, 4);
+
+    // Clear enemy bullets caught inside Broken Phantasm shockwave
+    run.projectiles = run.projectiles.filter(function (pr) {
+      if (pr.friendly) return true;
+      return dist(x, y, pr.x, pr.y) > splashR;
+    });
+
+    // Damage enemies & urns in splash
+    for (var i = run.enemies.length - 1; i >= 0; i--) {
+      var e = run.enemies[i];
+      if (dist(x, y, e.x, e.y) <= splashR + e.radius) {
+        damageEnemy(e, dmg, i, true);
+      }
+    }
+    if (run.boss && dist(x, y, run.boss.x, run.boss.y) <= splashR + run.boss.radius) {
+      damageBoss(dmg, true);
+    }
+    var room = currentRoom();
+    room.urns.forEach(function (u) {
+      if (u.alive && dist(x, y, u.x, u.y) <= splashR) breakUrn(u);
+    });
+  }
+
+  // ---------- Input Helpers ----------
+  function getMoveInput() {
+    var kx = (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0);
+    var ky = (keys['KeyS'] ? 1 : 0) - (keys['KeyW'] ? 1 : 0);
+    if (kx !== 0 || ky !== 0) {
+      var kl = Math.hypot(kx, ky);
+      return { x: kx / kl, y: ky / kl };
+    }
+    if (moveStick.active) {
+      return { x: moveStick.dx, y: moveStick.dy };
+    }
+    return { x: 0, y: 0 };
+  }
+
+  function getAimInput() {
+    var kx = (keys['ArrowRight'] ? 1 : 0) - (keys['ArrowLeft'] ? 1 : 0);
+    var ky = (keys['ArrowDown'] ? 1 : 0) - (keys['ArrowUp'] ? 1 : 0);
+    if (kx !== 0 || ky !== 0) {
+      return { active: true, angle: Math.atan2(ky, kx) };
+    }
+    if (aimStick.active && Math.hypot(aimStick.dx, aimStick.dy) > 0.22) {
+      return { active: true, angle: Math.atan2(aimStick.dy, aimStick.dx) };
+    }
+    if (mouseAim.active) {
+      var p = run.player;
+      return { active: true, angle: Math.atan2(mouseAim.y - p.y, mouseAim.x - p.x) };
+    }
+    if (Save.meta.autoAim) {
+      var tgt = findNearestTarget(run.player.x, run.player.y);
+      if (tgt) return { active: true, angle: Math.atan2(tgt.y - run.player.y, tgt.x - run.player.x) };
+    }
+    return { active: false, angle: run.player.aimAngle };
+  }
+
+  // ---------- Physics & Combat ----------
+  function resolveCircleRect(ent, rect) {
+    var cx = clamp(ent.x, rect.x, rect.x + rect.w);
+    var cy = clamp(ent.y, rect.y, rect.y + rect.h);
+    var dx = ent.x - cx;
+    var dy = ent.y - cy;
+    var d2 = dx * dx + dy * dy;
+    var r = ent.radius;
+    if (d2 < r * r) {
+      var d = Math.sqrt(d2);
+      if (d > 0.0001) {
+        ent.x += (dx / d) * (r - d);
+        ent.y += (dy / d) * (r - d);
+      } else {
+        ent.y -= r;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function keepInRoom(ent, isPlayer) {
+    var r = ent.radius;
+    ent.x = clamp(ent.x, ROOM.MIN_X + r, ROOM.MAX_X - r);
+    ent.y = clamp(ent.y, ROOM.MIN_Y + r, ROOM.MAX_Y - r);
+    if (!ent.flying) {
+      for (var i = 0; i < run.activePillars.length; i++) {
+        resolveCircleRect(ent, run.activePillars[i]);
+      }
+      if (isPlayer) {
+        var room = currentRoom();
+        for (var j = 0; j < room.urns.length; j++) {
+          var u = room.urns[j];
+          if (!u.alive) continue;
+          var dx = ent.x - u.x;
+          var dy = ent.y - u.y;
+          var minD = ent.radius + 14;
+          var d = Math.hypot(dx, dy);
+          if (d < minD && d > 0.001) {
+            ent.x += (dx / d) * (minD - d);
+            ent.y += (dy / d) * (minD - d);
+          }
+        }
+      }
+    }
+  }
+
+  function breakUrn(u) {
+    if (!u.alive) return;
+    u.alive = false;
+    Save.SFX.urnBreak();
+    spawnBurst(u.x, u.y, '#9e725e', 9, 170, 3.8);
+    var room = currentRoom();
+    var r = Math.random();
+    if (r < 0.34) {
+      room.pickups.push({ kind: 'qp', amount: Math.random() < 0.2 ? 5 : 1, x: u.x, y: u.y });
+    } else if (r < 0.44) {
+      room.pickups.push({ kind: 'hp', amount: 1, x: u.x, y: u.y });
+    } else if (r < 0.49) {
+      room.pickups.push({ kind: 'np', amount: 1, x: u.x, y: u.y });
+    }
+  }
+
+  function damagePlayer(amount) {
+    var p = run.player;
+    if (p.invuln > 0) return;
+    p.invuln = D.ARCHER_BASE.invulnHit;
+    triggerHitstop(0.055);
+    triggerShake(9, 0.24);
+    spawnBurst(p.x, p.y, '#ff4e60', 14, 240, 4);
+
+    if (p.wardHp > 0) {
+      p.wardHp = Math.max(0, p.wardHp - amount);
+      Save.SFX.wardBreak();
+      addFloatText(p.x, p.y - 26, 'WARD', '#ff9ecc');
+    } else {
+      p.hp = Math.max(0, p.hp - amount);
+      Save.SFX.playerHit();
+      addFloatText(p.x, p.y - 26, '-' + amount, '#ff4e60');
+    }
+
+    notifyHud();
+    if (p.hp <= 0) {
+      running = false;
+      Save.clearRun();
+      Save.recordRunBest(run.floorNum, run.roomsCleared, run.score);
+      callbacks.onRunEnd({
+        victory: false,
+        floorNum: run.floorNum,
+        roomsCleared: run.roomsCleared,
+        score: run.score,
+        items: p.items.slice()
+      });
+    }
+  }
+
+  function checkRoomCleared() {
+    var room = currentRoom();
+    if (room.cleared) return;
+    if (run.enemies.length === 0 && !run.boss) {
+      room.cleared = true;
+      run.roomsCleared += 1;
+      Save.SFX.doorOpen();
+
+      // Recharge 1 NP pip per cleared combat/boss room
+      var p = run.player;
+      if (p.npCharges < p.npMaxCharges) {
+        p.npCharges += 1;
+      }
+
+      if (room.type === 'boss') {
+        room.stairs = true;
+        room.pickups.push({ kind: 'ward', amount: 2, x: ROOM.W * 0.5 - 58, y: ROOM.H * 0.5 });
+        room.pickups.push({ kind: 'qp', amount: 5, x: ROOM.W * 0.5 + 58, y: ROOM.H * 0.5 });
+        callbacks.onToast('SANCTUM CLEARED! Step into the portal');
+      } else if (Math.random() < 0.55) {
+        room.pickups.push({
+          kind: Math.random() < 0.35 ? 'hp' : 'qp',
+          amount: Math.random() < 0.25 ? 5 : 1,
+          x: ROOM.W * 0.5,
+          y: ROOM.H * 0.5
+        });
+      }
+
+      persistRun();
+      notifyHud();
+    }
+  }
+
+  function damageEnemy(e, dmg, index, isHeavy) {
+    e.hp -= dmg;
+    e.flash = 0.08;
+    if (run.player.curseSlow > 0) e.slowTimer = 1.6 + run.player.curseSlow * 0.5;
+    Save.SFX.hitEnemy(isHeavy);
+    spawnBurst(e.x, e.y, isHeavy ? '#ffb3c0' : '#ffffff', isHeavy ? 8 : 4, 180, 3);
+    addFloatText(e.x, e.y - e.radius - 8, Math.round(dmg).toString(), isHeavy ? '#ffe08a' : '#ffffff');
+
+    if (e.hp <= 0) {
+      run.enemies.splice(index, 1);
+      run.score += e.score;
+      Save.SFX.enemyDie();
+      spawnBurst(e.x, e.y, e.kind === 'wisp' ? '#b06cff' : '#e6dfd1', 12, 210, 3.8);
+
+      // Split Grail Sludge into 2 minis
+      if (e.splits) {
+        spawnEnemy('mudMini', e.x - 14, e.y, getAscensionMult(run.floorNum, run.ascension), Math.random());
+        spawnEnemy('mudMini', e.x + 14, e.y, getAscensionMult(run.floorNum, run.ascension), Math.random());
+      } else if (e.kind === 'wisp') {
+        // Wisp death 3-orb crimson nova (slow & readable)
+        for (var k = 0; k < 3; k++) {
+          var a = (k * Math.PI * 2) / 3 + Math.random() * 0.5;
+          run.projectiles.push({
+            friendly: false,
+            x: e.x, y: e.y,
+            vx: Math.cos(a) * 165, vy: Math.sin(a) * 165,
+            angle: a, radius: 6, color: '#c48bff', life: 2.2
+          });
+        }
+      }
+
+      // Drop pickups
+      var room = currentRoom();
+      if (Math.random() < e.qpChance) {
+        room.pickups.push({ kind: 'qp', amount: Math.random() < 0.16 ? 5 : 1, x: e.x + randRange(-8, 8), y: e.y + randRange(-8, 8) });
+      } else if (Math.random() < e.dropChance) {
+        var r = Math.random();
+        room.pickups.push({ kind: r < 0.58 ? 'hp' : (r < 0.84 ? 'np' : 'ward'), amount: r < 0.84 ? 1 : 2, x: e.x, y: e.y });
+      }
+      checkRoomCleared();
+    }
+  }
+
+  function damageBoss(dmg, isHeavy) {
+    var b = run.boss;
+    if (!b) return;
+    b.hp -= dmg;
+    b.flash = 0.08;
+    if (run.player.curseSlow > 0) b.slowTimer = 1.0;
+    Save.SFX.hitEnemy(isHeavy);
+    spawnBurst(b.x + randRange(-14, 14), b.y + randRange(-14, 14), '#ffd2a8', isHeavy ? 8 : 4, 210, 3.6);
+    if (b.hp <= 0) {
+      run.score += b.score;
+      Save.SFX.npBoom();
+      triggerShake(12, 0.35);
+      triggerHitstop(0.08);
+      spawnBurst(b.x, b.y, '#ff7fb8', 28, 360, 5.5);
+      run.boss = null;
+      run.projectiles = run.projectiles.filter(function (pr) { return pr.friendly; });
+      checkRoomCleared();
+    }
+  }
+
+  function firePlayerVolley(angle) {
+    var p = run.player;
+    p.shotSeq += 1;
+    var isOveredge = (p.shotSeq % 4 === 0);
+    var count = p.shotCount;
+    var spread = count > 1 ? 0.14 : 0;
+
+    for (var i = 0; i < count; i++) {
+      var off = (i - (count - 1) * 0.5) * spread;
+      var a = angle + off;
+      var bladeType = ((p.shotSeq + i) % 2 === 0) ? 'kanshou' : 'bakuya';
+      run.projectiles.push({
+        friendly: true,
+        isNp: false,
+        bladeType: bladeType,
+        overedge: isOveredge,
+        size: p.shotSize * (isOveredge ? 1.28 : 1.0),
+        x: p.x + Math.cos(a) * 18,
+        y: p.y + Math.sin(a) * 18,
+        vx: Math.cos(a) * p.shotSpeed * (isOveredge ? 1.08 : 1),
+        vy: Math.sin(a) * p.shotSpeed * (isOveredge ? 1.08 : 1),
+        angle: a,
+        radius: 8 * p.shotSize * (isOveredge ? 1.2 : 1),
+        damage: p.damage * (isOveredge ? 1.35 : 1),
+        life: p.range / p.shotSpeed,
+        pierce: p.pierce + (isOveredge ? 1 : 0),
+        homing: p.homing,
+        hitIds: []
+      });
+    }
+    Save.SFX.throwBlade(isOveredge);
+  }
+
+  // ---------- Boss AI ----------
+  function updateBoss(dt) {
+    var b = run.boss;
+    if (!b) return;
+    var p = run.player;
+    b.flash = Math.max(0, b.flash - dt);
+    b.slowTimer = Math.max(0, b.slowTimer - dt);
+    var spdMult = b.slowTimer > 0 ? 0.62 : 1;
+    var dx = p.x - b.x;
+    var dy = p.y - b.y;
+    var d = Math.hypot(dx, dy) || 1;
+    b.aimAngle = Math.atan2(dy, dx);
+
+    // Move steadily except during telegraphed windup
+    if (!b.telegraph) {
+      b.x += (dx / d) * b.speed * spdMult * dt;
+      b.y += (dy / d) * b.speed * spdMult * dt;
+      keepInRoom(b, false);
+    }
+
+    b.phaseTimer -= dt * spdMult;
+    if (b.telegraph) {
+      b.telegraph.timer -= dt;
+      if (b.telegraph.timer <= 0) {
+        var tg = b.telegraph;
+        b.telegraph = null;
+        if (b.bossId === 'dragontoothLord') {
+          // Slam shockwave jump
+          b.x = clamp(tg.x, ROOM.MIN_X + 46, ROOM.MAX_X - 46);
+          b.y = clamp(tg.y, ROOM.MIN_Y + 46, ROOM.MAX_Y - 46);
+          triggerShake(7, 0.2);
+          spawnBurst(b.x, b.y, '#e6b85c', 16, 250, 4.2);
+          for (var i = 0; i < 6; i++) {
+            var a = (i * Math.PI * 2) / 6 + b.aimAngle;
+            run.projectiles.push({
+              friendly: false, x: b.x, y: b.y,
+              vx: Math.cos(a) * 205, vy: Math.sin(a) * 205,
+              angle: a, radius: 7, color: '#ff705c', life: 3.0
+            });
+          }
+        } else {
+          // Grail shadow teleport burst
+          b.x = clamp(tg.x, ROOM.MIN_X + 54, ROOM.MAX_X - 54);
+          b.y = clamp(tg.y, ROOM.MIN_Y + 54, ROOM.MAX_Y - 54);
+          spawnBurst(b.x, b.y, '#ff4e68', 18, 280, 4.2);
+          for (var g = 0; g < 8; g++) {
+            var ga = (g * Math.PI * 2) / 8 + simTime;
+            run.projectiles.push({
+              friendly: false, x: b.x, y: b.y,
+              vx: Math.cos(ga) * 215, vy: Math.sin(ga) * 215,
+              angle: ga, radius: 7, color: '#ff4e68', life: 3.4
+            });
+          }
+        }
+        b.phaseTimer = 1.9;
+      }
       return;
     }
 
-    // Player movement
-    const mv = readMoveVector();
-    player.vx = mv.x * player.speed;
-    player.vy = mv.y * player.speed;
-    player.x += player.vx * dt;
-    player.y += player.vy * dt;
-    player.moving = Math.abs(mv.x) > 0.08 || Math.abs(mv.y) > 0.08;
-    if (Math.abs(mv.x) > 0.1) player.facing = mv.x >= 0 ? 1 : -1;
-
-    // Room wall bounds (allow entering open door slots!)
-    const midX = ROOM_W * 0.5;
-    const midY = ROOM_H * 0.5;
-    const inHorzDoor = Math.abs(player.y - midY) < T * 0.65;
-    const inVertDoor = Math.abs(player.x - midX) < T * 0.65;
-
-    const minX = T + player.radius;
-    const maxX = ROOM_W - T - player.radius;
-    const minY = T + player.radius;
-    const maxY = ROOM_H - T - player.radius;
-
-    const canUseDoors = currentRoom.cleared || currentRoom.forcedOpen;
-    if (canUseDoors && doorCooldown <= 0) {
-      if (inVertDoor && currentRoom.doors.top && player.y <= minY + 10) {
-        if (tryEnterDoor(currentRoom.doors.top, "bottom")) return;
-      }
-      if (inVertDoor && currentRoom.doors.bottom && player.y >= maxY - 10) {
-        if (tryEnterDoor(currentRoom.doors.bottom, "top")) return;
-      }
-      if (inHorzDoor && currentRoom.doors.left && player.x <= minX + 10) {
-        if (tryEnterDoor(currentRoom.doors.left, "right")) return;
-      }
-      if (inHorzDoor && currentRoom.doors.right && player.x >= maxX - 10) {
-        if (tryEnterDoor(currentRoom.doors.right, "left")) return;
-      }
-    }
-
-    player.x = clamp(player.x, minX, maxX);
-    player.y = clamp(player.y, minY, maxY);
-
-    for (let i = 0; i < currentRoom.obstacles.length; i++) {
-      const o = currentRoom.obstacles[i];
-      resolveCircleRect(player, o.x, o.y, o.w, o.h);
-    }
-
-    // Cooldowns & UBW surge
-    if (player.invuln > 0) player.invuln = Math.max(0, player.invuln - dt);
-    if (player.fireCooldown > 0) player.fireCooldown = Math.max(0, player.fireCooldown - dt);
-    if (player.ubwTimer > 0) {
-      player.ubwTimer = Math.max(0, player.ubwTimer - dt);
-      player.ubwVolleyTimer -= dt;
-      if (player.ubwVolleyTimer <= 0) {
-        player.ubwVolleyTimer = 0.85;
-        fireRadialBlades(6, player.damage * 0.75);
-      }
-    }
-
-    // Shooting
-    const aim = readAimVector();
-    if (aim && player.fireCooldown <= 0) {
-      firePlayerShot(aim.x, aim.y);
-    }
-
-    // Update player projectiles
-    for (let i = playerShots.length - 1; i >= 0; i--) {
-      const b = playerShots[i];
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.angle += (b.kind === "ubw" || b.pierce ? 0 : 12 * dt);
-      b.life -= dt;
-
-      let remove = b.life <= 0 || b.x < T || b.x > ROOM_W - T || b.y < T || b.y > ROOM_H - T;
-      if (!remove) {
-        for (let oi = 0; oi < currentRoom.obstacles.length; oi++) {
-          if (pointInRect(b.x, b.y, b.radius * 0.6, currentRoom.obstacles[oi])) {
-            spawnParticles(b.x, b.y, "#cbd5e1", 3, 90);
-            remove = true;
-            break;
-          }
-        }
-      }
-
-      if (!remove) {
-        for (let ei = currentRoom.enemies.length - 1; ei >= 0; ei--) {
-          const e = currentRoom.enemies[ei];
-          if (b.pierce && b.hitIds.indexOf(e) !== -1) continue;
-          if (dist(b.x, b.y, e.x, e.y) <= b.radius + e.radius) {
-            e.hp -= b.damage;
-            e.hitFlash = 0.09;
-            AUDIO.play("hit");
-            spawnParticles(b.x, b.y, e.isBoss ? "#ff8787" : "#ffe066", 4, 120);
-            if (b.pierce) {
-              b.hitIds.push(e);
-            } else {
-              remove = true;
-            }
-            if (e.hp <= 0) {
-              killEnemyAt(ei);
-            }
-            if (remove) break;
-          }
-        }
-      }
-
-      if (remove) playerShots.splice(i, 1);
-    }
-
-    // Update enemies
-    updateEnemies(dt);
-
-    // Update enemy projectiles
-    for (let i = enemyShots.length - 1; i >= 0; i--) {
-      const s = enemyShots[i];
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.life -= dt;
-
-      let remove = s.life <= 0 || s.x < T || s.x > ROOM_W - T || s.y < T || s.y > ROOM_H - T;
-      if (!remove) {
-        for (let oi = 0; oi < currentRoom.obstacles.length; oi++) {
-          if (pointInRect(s.x, s.y, s.radius * 0.7, currentRoom.obstacles[oi])) {
-            remove = true;
-            break;
-          }
-        }
-      }
-      if (!remove && dist(s.x, s.y, player.x, player.y) < s.radius + player.radius - 2) {
-        damagePlayer(1);
-        remove = true;
-      }
-      if (remove) enemyShots.splice(i, 1);
-    }
-
-    // Active lit bombs
-    for (let i = activeBombs.length - 1; i >= 0; i--) {
-      const bm = activeBombs[i];
-      bm.fuse -= dt;
-      if (bm.fuse <= 0) {
-        activeBombs.splice(i, 1);
-        detonateBomb(bm);
-      }
-    }
-
-    // Pickups
-    for (let i = currentRoom.pickups.length - 1; i >= 0; i--) {
-      const pk = currentRoom.pickups[i];
-      if (dist(player.x, player.y, pk.x, pk.y) < player.radius + 18) {
-        if (pk.type === "heart") {
-          if (player.hp < player.maxHp) {
-            player.hp = Math.min(player.maxHp, player.hp + 2);
-            AUDIO.play("pickup");
-            currentRoom.pickups.splice(i, 1);
-            notifyHud(false);
-          }
-        } else if (pk.type === "key") {
-          player.keys += 1;
-          score += 20;
-          AUDIO.play("pickup");
-          currentRoom.pickups.splice(i, 1);
-          notifyHud(false);
-        } else if (pk.type === "bomb") {
-          player.bombs += 1;
-          score += 20;
-          AUDIO.play("pickup");
-          currentRoom.pickups.splice(i, 1);
-          notifyHud(false);
+    if (b.phaseTimer <= 0) {
+      if (b.bossId === 'dragontoothLord') {
+        if (!b.summoned && b.hp < b.maxHp * 0.6) {
+          b.summoned = true;
+          spawnEnemy('warrior', b.x - 62, b.y, getAscensionMult(run.floorNum, run.ascension), 11);
+          spawnEnemy('warrior', b.x + 62, b.y, getAscensionMult(run.floorNum, run.ascension), 12);
+          b.phaseTimer = 1.6;
+        } else if (Math.random() < 0.45) {
+          b.telegraph = { x: p.x, y: p.y, r: 52, timer: 0.72 };
         } else {
-          player.shards += 1;
-          score += 15;
-          AUDIO.play("pickup");
-          currentRoom.pickups.splice(i, 1);
-          notifyHud(false);
+          // 5-blade bone fan
+          for (var f = -2; f <= 2; f++) {
+            var fa = b.aimAngle + f * 0.22;
+            run.projectiles.push({
+              friendly: false, x: b.x, y: b.y,
+              vx: Math.cos(fa) * 240, vy: Math.sin(fa) * 240,
+              angle: fa, radius: 7, color: '#ffd9b3', life: 2.8
+            });
+          }
+          b.phaseTimer = 1.85;
+        }
+      } else if (b.bossId === 'wardGolem') {
+        // 8-way sweeping mana ring
+        var baseAng = simTime * 1.1;
+        for (var w = 0; w < 8; w++) {
+          var wa = baseAng + (w * Math.PI * 2) / 8;
+          run.projectiles.push({
+            friendly: false, x: b.x, y: b.y,
+            vx: Math.cos(wa) * 205, vy: Math.sin(wa) * 205,
+            angle: wa, radius: 7.5, color: '#82d89b', life: 3.4
+          });
+        }
+        b.phaseTimer = 1.45;
+      } else {
+        // Shadow of the Grail
+        if (Math.random() < 0.45) {
+          b.telegraph = {
+            x: clamp(randRange(ROOM.MIN_X + 90, ROOM.MAX_X - 90), ROOM.MIN_X + 90, ROOM.MAX_X - 90),
+            y: clamp(randRange(ROOM.MIN_Y + 90, ROOM.MAX_Y - 90), ROOM.MIN_Y + 90, ROOM.MAX_Y - 90),
+            r: 48,
+            timer: 0.65
+          };
+        } else {
+          for (var s = 0; s < 10; s++) {
+            var sa = (s * Math.PI * 2) / 10 + simTime * 0.9;
+            run.projectiles.push({
+              friendly: false, x: b.x, y: b.y,
+              vx: Math.cos(sa) * 225, vy: Math.sin(sa) * 225,
+              angle: sa, radius: 6.5, color: '#ff4e68', life: 3.6
+            });
+          }
+          b.phaseTimer = 1.35;
         }
       }
     }
 
-    // Pedestal Item
-    if (currentRoom.pedestal) {
-      const pd = currentRoom.pedestal;
-      if (dist(player.x, player.y, pd.x, pd.y) < player.radius + 24) {
-        pd.item.apply(player);
-        player.items.push(pd.item);
-        score += 75;
-        AUDIO.play("item");
-        spawnParticles(pd.x, pd.y, pd.item.color, 18, 170);
-        if (cb.onToast) cb.onToast(pd.item.name, pd.item.tag);
-        currentRoom.pedestal = null;
-        notifyHud(false);
+    if (dist(b.x, b.y, p.x, p.y) < b.radius + p.radius - 4) {
+      damagePlayer(1);
+    }
+  }
+
+  // ---------- Main Fixed-Clamped Update ----------
+  function update(dt) {
+    simTime += dt;
+    fadeAlpha = Math.max(0, fadeAlpha - dt * 2.4);
+
+    if (shakeTime > 0) {
+      shakeTime = Math.max(0, shakeTime - dt);
+      if (shakeTime === 0) shakeMag = 0;
+    }
+
+    if (hitstop > 0) {
+      hitstop = Math.max(0, hitstop - dt);
+      return;
+    }
+
+    var p = run.player;
+    var room = currentRoom();
+
+    p.invuln = Math.max(0, p.invuln - dt);
+    p.stepCdTimer = Math.max(0, p.stepCdTimer - dt);
+    p.fireTimer = Math.max(0, p.fireTimer - dt);
+    run.doorLock = Math.max(0, run.doorLock - dt);
+
+    // Locomotion (snappy accel/decel from gamedev-locomotion)
+    if (p.stepTimer > 0) {
+      p.stepTimer = Math.max(0, p.stepTimer - dt);
+      var stepSpeed = p.stepDist / p.stepDuration;
+      p.vx = p.stepDirX * stepSpeed;
+      p.vy = p.stepDirY * stepSpeed;
+    } else {
+      var mv = getMoveInput();
+      var tx = mv.x * p.speed;
+      var ty = mv.y * p.speed;
+      var curLen = Math.hypot(p.vx, p.vy);
+      var tgtLen = Math.hypot(tx, ty);
+      var rate = tgtLen > curLen ? p.accel : p.decel;
+      var dvx = tx - p.vx;
+      var dvy = ty - p.vy;
+      var dl = Math.hypot(dvx, dvy);
+      if (dl <= rate * dt || dl < 0.001) {
+        p.vx = tx; p.vy = ty;
+      } else {
+        p.vx += (dvx / dl) * rate * dt;
+        p.vy += (dvy / dl) * rate * dt;
       }
     }
 
-    // Boss Descent Portal
-    if (currentRoom.portal) {
-      if (currentRoom.portal.grace > 0) {
-        currentRoom.portal.grace = Math.max(0, currentRoom.portal.grace - dt);
-      } else if (dist(player.x, player.y, currentRoom.portal.x, currentRoom.portal.y) < player.radius + 24) {
-        AUDIO.play("portal");
-        score += 150;
-        startFloor(floorNum + 1);
-        return;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    keepInRoom(p, true);
+
+    // Aiming & Firing
+    var aim = getAimInput();
+    p.showAimLine = aim.active;
+    if (aim.active) {
+      p.aimAngle = aim.angle;
+      if (p.fireTimer <= 0) {
+        p.fireTimer = 1 / p.fireRate;
+        firePlayerVolley(p.aimAngle);
+      }
+    } else if (Math.hypot(p.vx, p.vy) > 40) {
+      p.aimAngle = Math.atan2(p.vy, p.vx);
+    }
+
+    // Unlimited Blade Works orbiting shield blades & periodic rain
+    if (p.hasUbw) {
+      var orbCount = 2 + (p.ubwLevel || 1);
+      for (var o = 0; o < orbCount; o++) {
+        var oa = simTime * 3.1 + (o * Math.PI * 2) / orbCount;
+        var ox = p.x + Math.cos(oa) * 46;
+        var oy = p.y + Math.sin(oa) * 46;
+        for (var prIdx = run.projectiles.length - 1; prIdx >= 0; prIdx--) {
+          var ep = run.projectiles[prIdx];
+          if (!ep.friendly && dist(ox, oy, ep.x, ep.y) < ep.radius + 13) {
+            spawnBurst(ep.x, ep.y, '#ff9d47', 5, 130, 2.8);
+            run.projectiles.splice(prIdx, 1);
+          }
+        }
+      }
+      p.ubwTimer -= dt;
+      if (p.ubwTimer <= 0 && (run.enemies.length > 0 || run.boss)) {
+        p.ubwTimer = Math.max(3.0, 5.8 - (p.ubwLevel || 1) * 0.5);
+        var volleyCount = 3 + (p.ubwLevel || 1);
+        for (var v = 0; v < volleyCount; v++) {
+          var tgt = run.boss || pick(run.enemies);
+          if (!tgt) break;
+          var ang = Math.atan2(tgt.y - p.y, tgt.x - p.x) + randRange(-0.1, 0.1);
+          run.projectiles.push({
+            friendly: true, isNp: false, bladeType: 'bakuya', overedge: true,
+            size: 1.25, x: p.x + randRange(-26, 26), y: p.y + randRange(-26, 26),
+            vx: Math.cos(ang) * 620, vy: Math.sin(ang) * 620, angle: ang,
+            radius: 10, damage: p.damage * 1.4, life: 1.1, pierce: 1, homing: 1, hitIds: []
+          });
+        }
+        Save.SFX.throwBlade(true);
       }
     }
 
-    // Particles
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const pt = particles[i];
+    // Enemies steering & firing
+    for (var ei = 0; ei < run.enemies.length; ei++) {
+      var e = run.enemies[ei];
+      e.flash = Math.max(0, e.flash - dt);
+      e.slowTimer = Math.max(0, e.slowTimer - dt);
+      var sm = e.slowTimer > 0 ? 0.56 : 1;
+      var ex = p.x - e.x;
+      var ey = p.y - e.y;
+      var ed = Math.hypot(ex, ey) || 1;
+      e.aimAngle = Math.atan2(ey, ex);
+
+      var desiredVx = (ex / ed) * e.speed * sm;
+      var desiredVy = (ey / ed) * e.speed * sm;
+
+      if (e.kind === 'boneArcher') {
+        if (ed < 190) { desiredVx *= -0.7; desiredVy *= -0.7; }
+        else if (ed < 260) { desiredVx *= 0.15; desiredVy *= 0.15; }
+        if (e.windupTimer > 0) {
+          desiredVx = 0; desiredVy = 0;
+          e.windupTimer -= dt * sm;
+          if (e.windupTimer <= 0) {
+            run.projectiles.push({
+              friendly: false, x: e.x, y: e.y,
+              vx: Math.cos(e.aimAngle) * 265, vy: Math.sin(e.aimAngle) * 265,
+              angle: e.aimAngle, radius: 6.5, color: '#57c7d4', life: 2.6
+            });
+            e.fireCd = 2.4;
+          }
+        } else {
+          e.fireCd -= dt * sm;
+          if (e.fireCd <= 0) e.windupTimer = D.ENEMIES.boneArcher.windup;
+        }
+      } else if (e.kind === 'wisp') {
+        desiredVx += Math.sin(simTime * 2.5 + e.idSeed) * 32;
+        desiredVy += Math.cos(simTime * 2.2 + e.idSeed) * 32;
+        e.fireCd -= dt * sm;
+        if (e.fireCd <= 0) {
+          e.fireCd = 2.9;
+          run.projectiles.push({
+            friendly: false, x: e.x, y: e.y,
+            vx: Math.cos(e.aimAngle) * 195, vy: Math.sin(e.aimAngle) * 195,
+            angle: e.aimAngle, radius: 6, color: '#c48bff', life: 2.8
+          });
+        }
+      }
+
+      // Soft separation force between enemies
+      for (var oj = 0; oj < run.enemies.length; oj++) {
+        if (oiSkip(ei, oj)) continue;
+        var other = run.enemies[oj];
+        var sdx = e.x - other.x;
+        var sdy = e.y - other.y;
+        var sd = Math.hypot(sdx, sdy);
+        if (sd < 34 && sd > 0.01) {
+          desiredVx += (sdx / sd) * 85;
+          desiredVy += (sdy / sd) * 85;
+        }
+      }
+
+      e.x += desiredVx * dt;
+      e.y += desiredVy * dt;
+      keepInRoom(e, false);
+
+      if (dist(e.x, e.y, p.x, p.y) < e.radius + p.radius - 4) {
+        damagePlayer(e.contactDmg);
+      }
+    }
+
+    updateBoss(dt);
+
+    // Projectiles update & collisions
+    for (var pi = run.projectiles.length - 1; pi >= 0; pi--) {
+      var pr = run.projectiles[pi];
+      pr.life -= dt;
+
+      // Gentle Hrunting homing on friendly shots
+      if (pr.friendly && pr.homing > 0 && !pr.isNp) {
+        var ht = findNearestTarget(pr.x, pr.y);
+        if (ht && dist(pr.x, pr.y, ht.x, ht.y) < 260) {
+          var desired = Math.atan2(ht.y - pr.y, ht.x - pr.x);
+          var diff = Math.atan2(Math.sin(desired - pr.angle), Math.cos(desired - pr.angle));
+          var spd = Math.hypot(pr.vx, pr.vy);
+          pr.angle += clamp(diff, -3.6 * pr.homing * dt, 3.6 * pr.homing * dt);
+          pr.vx = Math.cos(pr.angle) * spd;
+          pr.vy = Math.sin(pr.angle) * spd;
+        }
+      }
+
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+
+      // Wall collision
+      var hitWall = pr.x < ROOM.MIN_X + 4 || pr.x > ROOM.MAX_X - 4 || pr.y < ROOM.MIN_Y + 4 || pr.y > ROOM.MAX_Y - 4;
+      if (!hitWall && !pr.isNp) {
+        for (var k = 0; k < run.activePillars.length; k++) {
+          var pl = run.activePillars[k];
+          if (pr.x > pl.x && pr.x < pl.x + pl.w && pr.y > pl.y && pr.y < pl.y + pl.h) {
+            hitWall = true; break;
+          }
+        }
+      }
+
+      if (hitWall || pr.life <= 0) {
+        if (pr.isNp) detonateNp(clamp(pr.x, ROOM.MIN_X + 16, ROOM.MAX_X - 16), clamp(pr.y, ROOM.MIN_Y + 16, ROOM.MAX_Y - 16), pr.damage, p.npSplash);
+        else spawnBurst(pr.x, pr.y, pr.friendly ? '#f4f6fc' : (pr.color || '#ff4e60'), 3, 100, 2.2);
+        run.projectiles.splice(pi, 1);
+        continue;
+      }
+
+      if (pr.friendly) {
+        var consumed = false;
+        // Urns
+        for (var ui = 0; ui < room.urns.length; ui++) {
+          var u = room.urns[ui];
+          if (u.alive && dist(pr.x, pr.y, u.x, u.y) < pr.radius + 14) {
+            u.hp -= 1;
+            if (u.hp <= 0) breakUrn(u);
+            if (!pr.isNp) { consumed = true; break; }
+          }
+        }
+        // Enemies
+        for (var eIdx = run.enemies.length - 1; !consumed && eIdx >= 0; eIdx--) {
+          var en = run.enemies[eIdx];
+          if (pr.hitIds && pr.hitIds.indexOf(en) !== -1) continue;
+          if (dist(pr.x, pr.y, en.x, en.y) < pr.radius + en.radius) {
+            if (pr.isNp) {
+              detonateNp(pr.x, pr.y, pr.damage, p.npSplash);
+              consumed = true;
+              break;
+            }
+            pr.hitIds.push(en);
+            damageEnemy(en, pr.damage, eIdx, pr.overedge);
+            if (pr.pierce > 0) pr.pierce -= 1;
+            else consumed = true;
+          }
+        }
+        // Boss
+        if (!consumed && run.boss && (!pr.hitIds || pr.hitIds.indexOf(run.boss) === -1)) {
+          if (dist(pr.x, pr.y, run.boss.x, run.boss.y) < pr.radius + run.boss.radius) {
+            if (pr.isNp) {
+              detonateNp(pr.x, pr.y, pr.damage, p.npSplash);
+              consumed = true;
+            } else {
+              pr.hitIds.push(run.boss);
+              damageBoss(pr.damage, pr.overedge);
+              if (pr.pierce > 0) pr.pierce -= 1;
+              else consumed = true;
+            }
+          }
+        }
+        if (consumed) {
+          run.projectiles.splice(pi, 1);
+          continue;
+        }
+      } else {
+        if (dist(pr.x, pr.y, p.x, p.y) < pr.radius + p.radius - 4) {
+          damagePlayer(1);
+          run.projectiles.splice(pi, 1);
+          continue;
+        }
+      }
+    }
+
+    // Pickups collection (with soft magnet when close)
+    for (var pkIdx = room.pickups.length - 1; pkIdx >= 0; pkIdx--) {
+      var pk = room.pickups[pkIdx];
+      var pd = dist(p.x, p.y, pk.x, pk.y);
+      if (pd < 88) {
+        pk.x += ((p.x - pk.x) / (pd || 1)) * 210 * dt;
+        pk.y += ((p.y - pk.y) / (pd || 1)) * 210 * dt;
+      }
+      if (pd < p.radius + 14) {
+        var used = false;
+        if (pk.kind === 'hp' && p.hp < p.maxHp) { p.hp = Math.min(p.maxHp, p.hp + pk.amount); used = true; }
+        else if (pk.kind === 'ward') { p.wardHp = Math.min(12, p.wardHp + pk.amount); used = true; }
+        else if (pk.kind === 'qp') { p.qp += pk.amount; used = true; }
+        else if (pk.kind === 'np' && p.npCharges < p.npMaxCharges) { p.npCharges = Math.min(p.npMaxCharges, p.npCharges + pk.amount); used = true; }
+
+        if (used) {
+          Save.SFX.pickup();
+          room.pickups.splice(pkIdx, 1);
+          notifyHud();
+        }
+      }
+    }
+
+    // Pedestal items (Treasure / Shop)
+    for (var pedIdx = 0; pedIdx < room.pedestals.length; pedIdx++) {
+      var ped = room.pedestals[pedIdx];
+      if (!ped.taken && dist(p.x, p.y, ped.x, ped.y) < 34) {
+        if (p.qp < ped.price) continue;
+        p.qp -= ped.price;
+        ped.taken = true;
+        if (ped.isConsumable) {
+          if (ped.itemId === 'shop_heal') p.hp = Math.min(p.maxHp, p.hp + 4);
+          else if (ped.itemId === 'shop_ward') p.wardHp = Math.min(12, p.wardHp + 2);
+          else if (ped.itemId === 'shop_np') p.npCharges = Math.min(p.npMaxCharges, p.npCharges + 2);
+          Save.SFX.pickup();
+          callbacks.onToast(ped.name + '!');
+        } else {
+          var item = D.ITEMS[ped.itemId];
+          if (item) {
+            item.apply(p);
+            p.items.push(item.id);
+            Save.SFX.relic();
+            spawnBurst(ped.x, ped.y, item.color, 18, 220, 4);
+            callbacks.onToast(item.name + ' — ' + item.desc);
+          }
+        }
+        persistRun();
+        notifyHud();
+      }
+    }
+
+    // Stairs to next floor (after clearing Boss)
+    if (room.stairs && run.doorLock <= 0 && dist(p.x, p.y, ROOM.W * 0.5, ROOM.H * 0.5) < 34) {
+      if (run.floorNum % 3 === 0) {
+        running = false;
+        Save.clearRun();
+        Save.recordRunBest(run.floorNum, run.roomsCleared, run.score);
+        callbacks.onRunEnd({
+          victory: true,
+          floorNum: run.floorNum,
+          ascension: run.ascension,
+          roomsCleared: run.roomsCleared,
+          score: run.score,
+          items: p.items.slice()
+        });
+      } else {
+        startNewRun(run.ascension, p);
+      }
+      return;
+    }
+
+    // Door transitions when room is cleared
+    if (room.cleared && run.doorLock <= 0) {
+      var hw = ROOM.DOOR_W * 0.42;
+      if (room.doors.N && Math.abs(p.x - ROOM.W * 0.5) < hw && p.y <= ROOM.MIN_Y + p.radius + 4) {
+        enterRoom(room.doors.N, 'N');
+      } else if (room.doors.S && Math.abs(p.x - ROOM.W * 0.5) < hw && p.y >= ROOM.MAX_Y - p.radius - 4) {
+        enterRoom(room.doors.S, 'S');
+      } else if (room.doors.W && Math.abs(p.y - ROOM.H * 0.5) < hw && p.x <= ROOM.MIN_X + p.radius + 4) {
+        enterRoom(room.doors.W, 'W');
+      } else if (room.doors.E && Math.abs(p.y - ROOM.H * 0.5) < hw && p.x >= ROOM.MAX_X - p.radius - 4) {
+        enterRoom(room.doors.E, 'E');
+      }
+    }
+
+    // Particles & floating text
+    for (var f = run.particles.length - 1; f >= 0; f--) {
+      var pt = run.particles[f];
+      pt.life -= dt;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
       pt.vx *= 0.92;
       pt.vy *= 0.92;
-      pt.life -= dt;
-      if (pt.life <= 0) particles.splice(i, 1);
+      if (pt.life <= 0) run.particles.splice(f, 1);
     }
-
-    hudAccum += dt;
-    if (hudAccum >= 0.1) {
-      hudAccum = 0;
-      notifyHud(false);
-    }
-  }
-
-  function updateEnemies(dt) {
-    const canAct = roomGrace <= 0;
-    for (let i = 0; i < currentRoom.enemies.length; i++) {
-      const e = currentRoom.enemies[i];
-      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
-
-      const dx = player.x - e.x;
-      const dy = player.y - e.y;
-      const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      e.facing = dx >= 0 ? 1 : -1;
-
-      if (e.isBoss) {
-        updateLancerBoss(e, dx, dy, d, dt, canAct);
-      } else if (e.type === "skeleton") {
-        if (canAct) {
-          e.x += (dx / d) * e.speed * dt;
-          e.y += (dy / d) * e.speed * dt;
-        }
-      } else if (e.type === "wisp") {
-        if (canAct) {
-          const desired = 195;
-          const moveSign = d > desired + 25 ? 1 : d < desired - 25 ? -0.7 : 0;
-          e.x += ((dx / d) * moveSign + Math.cos(elapsed * 2 + e.seed) * 0.45) * e.speed * dt;
-          e.y += ((dy / d) * moveSign + Math.sin(elapsed * 2 + e.seed) * 0.45) * e.speed * dt;
-
-          e.fireTimer -= dt;
-          if (e.fireTimer <= 0.35) e.telegraph = 0.35;
-          if (e.fireTimer <= 0) {
-            e.fireTimer = DATA.ENEMIES.wisp.fireCooldown;
-            e.telegraph = 0;
-            spawnEnemyShot(e.x, e.y, Math.atan2(dy, dx), DATA.ENEMIES.wisp.shotSpeed, "#c59bff", 7);
-          }
-        }
-      } else if (e.type === "golem") {
-        if (canAct) {
-          e.x += (dx / d) * e.speed * dt;
-          e.y += (dy / d) * e.speed * dt;
-          e.fireTimer -= dt;
-          if (e.fireTimer <= 0.45) e.telegraph = 0.45;
-          if (e.fireTimer <= 0) {
-            e.fireTimer = DATA.ENEMIES.golem.fireCooldown;
-            e.telegraph = 0;
-            const baseA = Math.atan2(dy, dx);
-            for (let k = -1; k <= 1; k++) {
-              spawnEnemyShot(e.x, e.y, baseA + k * 0.28, DATA.ENEMIES.golem.shotSpeed, "#ff8787", 8);
-            }
-          }
-        }
-      }
-
-      // Soft separation between enemies
-      for (let j = i + 1; j < currentRoom.enemies.length; j++) {
-        const o = currentRoom.enemies[j];
-        const sx = o.x - e.x;
-        const sy = o.y - e.y;
-        const sd = Math.sqrt(sx * sx + sy * sy) || 0.1;
-        const minD = e.radius + o.radius;
-        if (sd < minD) {
-          const push = (minD - sd) * 0.45;
-          e.x -= (sx / sd) * push;
-          e.y -= (sy / sd) * push;
-          o.x += (sx / sd) * push;
-          o.y += (sy / sd) * push;
-        }
-      }
-
-      e.x = clamp(e.x, T + e.radius, ROOM_W - T - e.radius);
-      e.y = clamp(e.y, T + e.radius, ROOM_H - T - e.radius);
-      if (e.type !== "wisp") {
-        for (let oi = 0; oi < currentRoom.obstacles.length; oi++) {
-          const ob = currentRoom.obstacles[oi];
-          resolveCircleRect(e, ob.x, ob.y, ob.w, ob.h);
-        }
-      }
-
-      // Contact damage
-      if (canAct && dist(e.x, e.y, player.x, player.y) < e.radius + player.radius - 3) {
-        damagePlayer(1);
-      }
+    for (var t = run.floatTexts.length - 1; t >= 0; t--) {
+      var ft = run.floatTexts[t];
+      ft.life -= dt;
+      ft.y -= 34 * dt;
+      if (ft.life <= 0) run.floatTexts.splice(t, 1);
     }
   }
 
-  function updateLancerBoss(b, dx, dy, d, dt, canAct) {
-    if (!canAct) {
-      b.spearAngle = Math.atan2(dy, dx);
-      return;
-    }
-
-    b.phaseTimer -= dt;
-    const toPlayer = Math.atan2(dy, dx);
-
-    if (b.phase === "stalk") {
-      b.spearAngle = toPlayer;
-      b.x += (dx / d) * b.speed * dt;
-      b.y += (dy / d) * b.speed * dt;
-      if (b.phaseTimer <= 0) {
-        const roll = Math.random();
-        if (roll < 0.52) {
-          b.phase = "windup";
-          b.phaseTimer = 0.58;
-          b.dashDirX = dx / d;
-          b.dashDirY = dy / d;
-          b.spearAngle = toPlayer;
-        } else {
-          b.phase = "throw";
-          b.phaseTimer = 0.55;
-          b.spearAngle = toPlayer;
-          AUDIO.play("bossThrow");
-          const fan = floorNum >= 2 ? 5 : 3;
-          const half = Math.floor(fan / 2);
-          for (let k = -half; k <= half; k++) {
-            spawnEnemyShot(b.x, b.y, toPlayer + k * 0.24, 300, "#ff4d6d", 8, "spear");
-          }
-        }
-      }
-    } else if (b.phase === "windup") {
-      if (b.phaseTimer <= 0) {
-        b.phase = "dash";
-        b.phaseTimer = 0.42;
-        AUDIO.play("bossDash");
-        addShake(4, 0.14);
-      }
-    } else if (b.phase === "dash") {
-      b.x += b.dashDirX * 430 * dt;
-      b.y += b.dashDirY * 430 * dt;
-      if (b.phaseTimer <= 0) {
-        b.phase = "ring";
-        b.phaseTimer = 0.4;
-        // Close-range burst
-        if (d < 170) {
-          for (let i = 0; i < 8; i++) {
-            spawnEnemyShot(b.x, b.y, (i / 8) * Math.PI * 2, 210, "#ff6b6b", 7);
-          }
-        }
-      }
-    } else if (b.phase === "throw" || b.phase === "ring") {
-      if (b.phaseTimer <= 0) {
-        b.phase = "stalk";
-        b.phaseTimer = 1.25;
-      }
-    }
-  }
-
-  function spawnEnemyShot(x, y, angle, speed, color, radius, kind) {
-    enemyShots.push({
-      x: x,
-      y: y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      angle: angle,
-      color: color,
-      radius: radius,
-      kind: kind || "orb",
-      life: 3.0
-    });
+  function oiSkip(a, b) {
+    return a === b;
   }
 
   // ---------- Rendering ----------
-  function render() {
-    ctx.clearRect(0, 0, viewW, viewH);
+  function resize() {
+    if (!canvas) return;
+    viewW = global.innerWidth;
+    viewH = global.innerHeight;
+    dpr = Math.min(2, global.devicePixelRatio || 1);
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
 
-    // Subtle outer ambient fill
-    ctx.fillStyle = player && player.ubwTimer > 0 ? "#1f0e10" : "#0c0c12";
+    var portrait = viewH > viewW * 1.05;
+    if (portrait) {
+      // Reserve top band for slim HUD and bottom band for ergonomic touch pads!
+      var topPad = 76;
+      var availH = Math.max(200, viewH * 0.54);
+      var scale = Math.min((viewW - 12) / ROOM.W, availH / ROOM.H);
+      roomScale = scale;
+      roomOffX = (viewW - ROOM.W * scale) * 0.5;
+      roomOffY = topPad + Math.max(0, (availH - ROOM.H * scale) * 0.42);
+    } else {
+      var padX = 16;
+      var padY = 66;
+      var lScale = Math.min((viewW - padX * 2) / ROOM.W, (viewH - padY) / ROOM.H);
+      roomScale = lScale;
+      roomOffX = (viewW - ROOM.W * lScale) * 0.5;
+      roomOffY = 56 + (viewH - 56 - ROOM.H * lScale) * 0.5;
+    }
+  }
+
+  function render() {
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0c0910';
     ctx.fillRect(0, 0, viewW, viewH);
 
-    if (!currentRoom || !player) return;
+    if (!run) return;
+    var room = currentRoom();
+    var theme = getFloorTheme(run.floorNum);
 
-    let sx = 0;
-    let sy = 0;
-    if (shakeTimer > 0) {
-      sx = randRange(-shakeMag, shakeMag);
-      sy = randRange(-shakeMag, shakeMag);
+    var sx = 0;
+    var sy = 0;
+    if (shakeTime > 0 && !Save.meta.reduceShake) {
+      sx = (Math.random() - 0.5) * 2 * shakeMag;
+      sy = (Math.random() - 0.5) * 2 * shakeMag;
     }
 
     ctx.save();
     ctx.translate(roomOffX + sx, roomOffY + sy);
     ctx.scale(roomScale, roomScale);
 
-    // 1 single drawImage for pre-baked room floor/walls
-    ctx.drawImage(ART.getRoomBackdrop(currentRoom.type), 0, 0);
-
-    // Scorch decals from detonated Broken Phantasms
-    for (let i = 0; i < currentRoom.scorchMarks.length; i++) {
-      ART.drawBlastMark(ctx, currentRoom.scorchMarks[i]);
-    }
-
-    // UBW crimson sky/gear tint overlay when active
-    if (player.ubwTimer > 0) {
-      ctx.fillStyle = "rgba(180, 42, 24, 0.16)";
-      ctx.fillRect(T, T, ROOM_W - T * 2, ROOM_H - T * 2);
-    }
+    // Pre-baked static stone room backdrop (single drawImage call!)
+    ctx.drawImage(Art.getRoomBackdrop(theme), 0, 0);
 
     // Doors
-    const midX = ROOM_W * 0.5;
-    const midY = ROOM_H * 0.5;
-    for (let i = 0; i < DIRS.length; i++) {
-      const dir = DIRS[i];
-      const destKey = currentRoom.doors[dir.name];
-      if (!destKey) continue;
-      const dest = floorData.rooms[destKey];
-      let cx = midX;
-      let cy = midY;
-      if (dir.name === "top") cy = T * 0.5;
-      else if (dir.name === "bottom") cy = ROOM_H - T * 0.5;
-      else if (dir.name === "left") cx = T * 0.5;
-      else if (dir.name === "right") cx = ROOM_W - T * 0.5;
-      ART.drawDoor(ctx, dir.name, cx, cy, (currentRoom.cleared || currentRoom.forcedOpen) && !dest.locked, dest.type, dest.locked);
-    }
+    Object.keys(room.doors).forEach(function (dir) {
+      var tgtRoom = run.floorData.rooms[room.doors[dir]];
+      Art.drawDoor(ctx, dir, tgtRoom ? tgtRoom.type : 'combat', room.cleared, simTime);
+    });
 
-    // Obstacles
-    for (let i = 0; i < currentRoom.obstacles.length; i++) {
-      const o = currentRoom.obstacles[i];
-      ART.drawObstacle(ctx, o.x, o.y, o.w, o.h, currentRoom.type);
-    }
-
-    // Portal & Pedestal
-    if (currentRoom.portal) {
-      ART.drawPortal(ctx, currentRoom.portal.x, currentRoom.portal.y, elapsed);
-    }
-    if (currentRoom.pedestal) {
-      ART.drawPedestal(ctx, currentRoom.pedestal.item, currentRoom.pedestal.x, currentRoom.pedestal.y, elapsed);
-    }
-
-    // Pickups
-    for (let i = 0; i < currentRoom.pickups.length; i++) {
-      ART.drawPickup(ctx, currentRoom.pickups[i], elapsed);
-    }
-
-    // Lit Broken Phantasm bombs
-    for (let i = 0; i < activeBombs.length; i++) {
-      ART.drawPlacedBomb(ctx, activeBombs[i], elapsed);
-    }
-
-    // Lancer dash telegraph line
-    for (let i = 0; i < currentRoom.enemies.length; i++) {
-      const e = currentRoom.enemies[i];
-      if (e.isBoss && e.phase === "windup") {
-        ctx.strokeStyle = "rgba(255, 77, 109, 0.75)";
-        ctx.lineWidth = 4;
-        ctx.setLineDash([12, 8]);
-        ctx.beginPath();
-        ctx.moveTo(e.x, e.y);
-        ctx.lineTo(e.x + e.dashDirX * 260, e.y + e.dashDirY * 260);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
-
-    // Enemies
-    for (let i = 0; i < currentRoom.enemies.length; i++) {
-      ART.drawEnemy(ctx, currentRoom.enemies[i], elapsed);
-    }
-
-    // Player
-    ART.drawArcher(ctx, player, elapsed);
-
-    // Player projectiles
-    for (let i = 0; i < playerShots.length; i++) {
-      ART.drawBladeProjectile(ctx, playerShots[i]);
-    }
-
-    // Enemy projectiles
-    for (let i = 0; i < enemyShots.length; i++) {
-      const s = enemyShots[i];
+    // Subtle start-room floor rune cue (zero text clutter)
+    if (room.type === 'start' && Save.meta.showHints) {
       ctx.save();
-      ctx.translate(s.x, s.y);
-      if (s.kind === "spear") {
-        ctx.rotate(s.angle);
-        ctx.fillStyle = s.color;
-        ctx.strokeStyle = "#fff5f5";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(14, 0);
-        ctx.lineTo(-10, -4);
-        ctx.lineTo(-6, 0);
-        ctx.lineTo(-10, 4);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = s.color;
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, s.radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
+      ctx.fillStyle = 'rgba(230, 184, 92, 0.34)';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CLEAR ROOMS · FIND TREASURE · DEFEAT BOSS', ROOM.W * 0.5, ROOM.H - 96);
       ctx.restore();
     }
 
+    // Pillars & Urns
+    for (var pi = 0; pi < run.activePillars.length; pi++) Art.drawPillar(ctx, run.activePillars[pi], theme);
+    for (var ui = 0; ui < room.urns.length; ui++) {
+      if (room.urns[ui].alive) Art.drawUrn(ctx, room.urns[ui]);
+    }
+
+    // Stairs portal
+    if (room.stairs) Art.drawStairs(ctx, ROOM.W * 0.5, ROOM.H * 0.5, simTime);
+
+    // Pedestals
+    for (var pd = 0; pd < room.pedestals.length; pd++) {
+      var ped = room.pedestals[pd];
+      Art.drawPedestal(ctx, ped, simTime, run.player.qp >= ped.price);
+    }
+
+    // Pickups
+    for (var pk = 0; pk < room.pickups.length; pk++) Art.drawPickup(ctx, room.pickups[pk], simTime);
+
+    // Enemies & Boss
+    for (var ei = 0; ei < run.enemies.length; ei++) Art.drawEnemy(ctx, run.enemies[ei], simTime);
+    if (run.boss) Art.drawBoss(ctx, run.boss, simTime);
+
+    // UBW orbiting swords
+    var p = run.player;
+    if (p.hasUbw) {
+      var oc = 2 + (p.ubwLevel || 1);
+      for (var o = 0; o < oc; o++) {
+        var oa = simTime * 3.1 + (o * Math.PI * 2) / oc;
+        ctx.save();
+        ctx.translate(p.x + Math.cos(oa) * 46, p.y + Math.sin(oa) * 46);
+        ctx.rotate(oa + Math.PI * 0.5);
+        ctx.fillStyle = '#ffd28a';
+        ctx.strokeStyle = '#5a2810';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(-3, -12, 6, 24);
+        ctx.strokeRect(-3, -12, 6, 24);
+        ctx.restore();
+      }
+    }
+
+    // Archer (Player)
+    Art.drawArcher(ctx, p, simTime);
+
+    // Projectiles
+    for (var pr = 0; pr < run.projectiles.length; pr++) Art.drawProjectile(ctx, run.projectiles[pr]);
+
     // Particles
-    for (let i = 0; i < particles.length; i++) {
-      const pt = particles[i];
-      ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+    for (var f = 0; f < run.particles.length; f++) {
+      var pt = run.particles[f];
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
       ctx.fillStyle = pt.color;
-      ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // Room enter fade
-    if (transTimer > 0) {
-      ctx.fillStyle = "rgba(8, 8, 14, " + (transTimer / 0.2 * 0.55) + ")";
-      ctx.fillRect(0, 0, ROOM_W, ROOM_H);
+    // Floating damage/ward numbers
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (var t = 0; t < run.floatTexts.length; t++) {
+      var ft = run.floatTexts[t];
+      ctx.globalAlpha = Math.max(0, ft.life / 0.55);
+      ctx.fillStyle = '#000';
+      ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.globalAlpha = 1;
+
+    if (fadeAlpha > 0) {
+      ctx.fillStyle = 'rgba(8, 5, 11, ' + fadeAlpha + ')';
+      ctx.fillRect(0, 0, ROOM.W, ROOM.H);
     }
 
     ctx.restore();
 
-    // Floating virtual stick indicators (always crisp & thumb-friendly on Android)
-    if (state === "playing") {
-      renderTouchSticks();
+    // Update thin cooldown overlay rings & minimap
+    updateActionVisuals();
+    drawMinimap();
+  }
+
+  function updateActionVisuals() {
+    if (!run || !uiRefs.stepCdRing) return;
+    var p = run.player;
+    var stepPct = p.stepCooldown > 0 ? clamp(p.stepCdTimer / p.stepCooldown, 0, 1) * 100 : 0;
+    uiRefs.stepCdRing.style.height = stepPct + '%';
+    if (uiRefs.npBadge) uiRefs.npBadge.textContent = p.npCharges;
+    if (uiRefs.btnNp) uiRefs.btnNp.classList.toggle('disabled', p.npCharges <= 0);
+    if (run.boss && uiRefs.bossBarWrap) {
+      uiRefs.bossBarWrap.classList.remove('hidden');
+      uiRefs.bossName.textContent = run.boss.name;
+      uiRefs.bossBarFill.style.width = clamp((run.boss.hp / run.boss.maxHp) * 100, 0, 100) + '%';
+    } else if (uiRefs.bossBarWrap) {
+      uiRefs.bossBarWrap.classList.add('hidden');
     }
   }
 
-  function renderTouchSticks() {
-    const isPortrait = viewH > viewW * 1.08;
-    const baseY = viewH - (isPortrait ? 112 : 96);
-    const leftBaseX = isPortrait ? Math.max(72, viewW * 0.22) : Math.max(82, viewW * 0.12);
-    const rightBaseX = isPortrait ? Math.min(viewW - 72, viewW * 0.78) : Math.min(viewW - 82, viewW * 0.88);
+  function drawMinimap() {
+    if (!minimapCtx || !run) return;
+    var mw = minimapCanvas.width;
+    var mh = minimapCanvas.height;
+    minimapCtx.clearRect(0, 0, mw, mh);
 
-    drawStick(touchMove, leftBaseX, baseY, "rgba(56, 214, 232, 0.35)", "MOVE");
-    drawStick(touchAim, rightBaseX, baseY, "rgba(224, 49, 75, 0.38)", "4-WAY");
-    const ax = touchAim.id !== null ? touchAim.ox : rightBaseX;
-    const ay = touchAim.id !== null ? touchAim.oy : baseY;
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,0.28)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay - 46); ctx.lineTo(ax, ay - 36);
-    ctx.moveTo(ax, ay + 36); ctx.lineTo(ax, ay + 46);
-    ctx.moveTo(ax - 46, ay); ctx.lineTo(ax - 36, ay);
-    ctx.moveTo(ax + 36, ay); ctx.lineTo(ax + 46, ay);
-    ctx.stroke();
-    ctx.restore();
+    var rooms = run.floorData.rooms;
+    var keysList = Object.keys(rooms);
+    var cx = mw * 0.5;
+    var cy = mh * 0.5;
+    var cellW = 11;
+    var cellH = 8;
+
+    keysList.forEach(function (k) {
+      var r = rooms[k];
+      // Show visited rooms + adjacent unvisited rooms (classic Isaac sightline!)
+      var adjacent = false;
+      Object.keys(r.doors).forEach(function (d) {
+        var nr = rooms[r.doors[d]];
+        if (nr && nr.visited) adjacent = true;
+      });
+      if (!r.visited && !adjacent) return;
+
+      var x = cx + r.gx * (cellW + 2) - cellW * 0.5;
+      var y = cy + r.gy * (cellH + 2) - cellH * 0.5;
+      if (k === run.roomKey) minimapCtx.fillStyle = '#ffffff';
+      else if (r.type === 'boss') minimapCtx.fillStyle = '#ff4e60';
+      else if (r.type === 'treasure') minimapCtx.fillStyle = '#e6b85c';
+      else if (r.type === 'shop') minimapCtx.fillStyle = '#57c7d4';
+      else minimapCtx.fillStyle = r.visited ? '#9d8fa6' : '#403647';
+
+      minimapCtx.fillRect(Math.round(x), Math.round(y), cellW, cellH);
+    });
   }
 
-  function drawStick(st, gx, gy, activeCol, label) {
-    const active = st.id !== null;
-    const cx = active ? st.ox : gx;
-    const cy = active ? st.oy : gy;
-    const kx = active ? st.x : gx;
-    const ky = active ? st.y : gy;
+  function notifyHud() {
+    if (!run) return;
+    var p = run.player;
+    callbacks.onHudUpdate({
+      hp: p.hp,
+      maxHp: p.maxHp,
+      wardHp: p.wardHp,
+      qp: p.qp,
+      npCharges: p.npCharges,
+      npMaxCharges: p.npMaxCharges,
+      floorNum: run.floorNum,
+      ascension: run.ascension,
+      roomsCleared: run.roomsCleared,
+      score: run.score,
+      damage: p.damage,
+      fireRate: p.fireRate,
+      speed: p.speed,
+      items: p.items.slice()
+    });
+  }
 
-    ctx.save();
-    ctx.strokeStyle = active ? activeCol : "rgba(255,255,255,0.14)";
-    ctx.lineWidth = 2;
-    ctx.fillStyle = active ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.02)";
-    ctx.beginPath();
-    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+  function loop(ts) {
+    rafId = global.requestAnimationFrame(loop);
+    if (!lastTime) lastTime = ts;
+    var rawDt = (ts - lastTime) / 1000;
+    lastTime = ts;
+    var dt = Math.min(0.05, Math.max(0.001, rawDt));
+    fpsEst = fpsEst * 0.92 + (1 / Math.max(0.001, rawDt)) * 0.08;
 
-    ctx.fillStyle = active ? activeCol : "rgba(255,255,255,0.16)";
-    ctx.beginPath();
-    ctx.arc(kx, ky, 18, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (!active) {
-      ctx.fillStyle = "rgba(255,255,255,0.3)";
-      ctx.font = "700 10px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(label, cx, cy + 56);
+    if (running && !paused && run) {
+      update(dt);
     }
-    ctx.restore();
-  }
-
-  // ---------- Loop ----------
-  function frame(now) {
-    if (!lastTime) lastTime = now;
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
-    lastTime = now;
-
-    update(dt);
     render();
-
-    rafId = requestAnimationFrame(frame);
   }
 
-  // ---------- Input Handlers ----------
-  const STICK_MAX = 42;
+  // ---------- Dedicated Non-Swapping PointerId Touch Controls ----------
+  function bindTouchStick(zoneEl, baseEl, knobEl, stickObj, maxRadius) {
+    if (!zoneEl || !baseEl || !knobEl) return;
 
-  function onTouchStart(e) {
-    if (state !== "playing") return;
-    AUDIO.unlock();
-    e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      const lx = t.clientX - rect.left;
-      const ly = t.clientY - rect.top;
-      if (lx < rect.width * 0.5 && touchMove.id === null) {
-        touchMove.id = t.identifier;
-        touchMove.ox = lx;
-        touchMove.oy = ly;
-        touchMove.x = lx;
-        touchMove.y = ly;
-        touchMove.vx = 0;
-        touchMove.vy = 0;
-      } else if (lx >= rect.width * 0.5 && touchAim.id === null) {
-        touchAim.id = t.identifier;
-        touchAim.ox = lx;
-        touchAim.oy = ly;
-        touchAim.x = lx;
-        touchAim.y = ly;
-        touchAim.vx = 0;
-        touchAim.vy = 0;
+    function resetKnob() {
+      stickObj.id = null;
+      stickObj.active = false;
+      stickObj.dx = 0;
+      stickObj.dy = 0;
+      knobEl.style.transform = 'translate(0px, 0px)';
+    }
+
+    function updateKnob(cx, cy) {
+      var ox = cx - stickObj.startX;
+      var oy = cy - stickObj.startY;
+      var d = Math.hypot(ox, oy);
+      if (d > maxRadius) {
+        ox = (ox / d) * maxRadius;
+        oy = (oy / d) * maxRadius;
       }
+      stickObj.dx = ox / maxRadius;
+      stickObj.dy = oy / maxRadius;
+      knobEl.style.transform = 'translate(' + ox.toFixed(1) + 'px, ' + oy.toFixed(1) + 'px)';
     }
+
+    zoneEl.addEventListener('pointerdown', function (ev) {
+      if (stickObj.id !== null) return; // ignore extra finger inside same zone
+      Save.unlockAudio();
+      ev.preventDefault();
+      stickObj.id = ev.pointerId;
+      stickObj.active = true;
+      stickObj.startX = ev.clientX;
+      stickObj.startY = ev.clientY;
+      try { zoneEl.setPointerCapture(ev.pointerId); } catch (err) {}
+      updateKnob(ev.clientX, ev.clientY);
+    }, { passive: false });
+
+    zoneEl.addEventListener('pointermove', function (ev) {
+      if (ev.pointerId !== stickObj.id) return;
+      ev.preventDefault();
+      updateKnob(ev.clientX, ev.clientY);
+    }, { passive: false });
+
+    function onEnd(ev) {
+      if (ev.pointerId !== stickObj.id) return;
+      resetKnob();
+    }
+
+    zoneEl.addEventListener('pointerup', onEnd);
+    zoneEl.addEventListener('pointercancel', onEnd);
+    zoneEl.addEventListener('lostpointercapture', onEnd);
   }
 
-  function updateStickTouch(st, lx, ly) {
-    const dx = lx - st.ox;
-    const dy = ly - st.oy;
-    const d = Math.sqrt(dx * dx + dy * dy);
-    if (d > STICK_MAX) {
-      st.x = st.ox + (dx / d) * STICK_MAX;
-      st.y = st.oy + (dy / d) * STICK_MAX;
-      st.vx = dx / d;
-      st.vy = dy / d;
-    } else {
-      st.x = lx;
-      st.y = ly;
-      st.vx = dx / STICK_MAX;
-      st.vy = dy / STICK_MAX;
-    }
-  }
-
-  function onTouchMove(e) {
-    if (state !== "playing") return;
-    e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      const lx = t.clientX - rect.left;
-      const ly = t.clientY - rect.top;
-      if (t.identifier === touchMove.id) updateStickTouch(touchMove, lx, ly);
-      else if (t.identifier === touchAim.id) updateStickTouch(touchAim, lx, ly);
-    }
-  }
-
-  function onTouchEnd(e) {
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier === touchMove.id) {
-        touchMove.id = null;
-        touchMove.vx = 0;
-        touchMove.vy = 0;
-      } else if (t.identifier === touchAim.id) {
-        touchAim.id = null;
-        touchAim.vx = 0;
-        touchAim.vy = 0;
+  function bindInputs() {
+    global.addEventListener('keydown', function (ev) {
+      keys[ev.code] = true;
+      if (ev.code === 'Space' || ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
+        if (running && !paused) { ev.preventDefault(); tryStep(); }
+      } else if (ev.code === 'KeyE' || ev.code === 'KeyQ') {
+        if (running && !paused) { ev.preventDefault(); tryFireNp(); }
+      } else if (ev.code === 'Escape' || ev.code === 'KeyP') {
+        if (running) setPaused(!paused);
+      } else if (ev.code === 'KeyM') {
+        Save.meta.muted = !Save.meta.muted;
+        Save.saveMeta();
+        notifyHud();
       }
-    }
-  }
+    });
 
-  function onKeyDown(e) {
-    keys[e.code] = true;
-    if (e.code === "ArrowLeft" || e.code === "ArrowRight" || e.code === "ArrowUp" || e.code === "ArrowDown") {
-      lastArrowKey = e.code;
-    }
-    if (e.code === "Space") {
-      if (state === "playing") {
-        e.preventDefault();
-        triggerNP();
+    global.addEventListener('keyup', function (ev) {
+      keys[ev.code] = false;
+    });
+
+    // Optional desktop mouse aiming on arena canvas (does not affect touch!)
+    canvas.addEventListener('pointerdown', function (ev) {
+      if (ev.pointerType !== 'mouse' || !running || paused) return;
+      Save.unlockAudio();
+      mouseAim.active = true;
+      mouseAim.x = (ev.clientX - roomOffX) / roomScale;
+      mouseAim.y = (ev.clientY - roomOffY) / roomScale;
+    });
+    canvas.addEventListener('pointermove', function (ev) {
+      if (!mouseAim.active || ev.pointerType !== 'mouse') return;
+      mouseAim.x = (ev.clientX - roomOffX) / roomScale;
+      mouseAim.y = (ev.clientY - roomOffY) / roomScale;
+    });
+    global.addEventListener('pointerup', function (ev) {
+      if (ev.pointerType === 'mouse') mouseAim.active = false;
+    });
+
+    // Prevent stuck keys or lost progress when switching apps on Android
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden && running) {
+        keys = {};
+        persistRun();
+        if (!paused) setPaused(true);
       }
-    } else if (e.code === "KeyB" || e.code === "KeyE") {
-      if (state === "playing") placeBomb();
-    } else if (e.code === "KeyP" || e.code === "Escape") {
-      if (state === "playing" || state === "paused") togglePause();
+    });
+    global.addEventListener('pagehide', function () {
+      if (running) persistRun();
+    });
+    global.addEventListener('resize', resize);
+  }
+
+  function setPaused(val) {
+    if (!running) return;
+    paused = !!val;
+    if (paused) {
+      keys = {};
+      moveStick.id = null; moveStick.active = false; moveStick.dx = 0; moveStick.dy = 0;
+      aimStick.id = null; aimStick.active = false; aimStick.dx = 0; aimStick.dy = 0;
+      persistRun();
     }
+    callbacks.onPauseChange(paused);
   }
 
-  function onKeyUp(e) {
-    keys[e.code] = false;
+  function stopToTitle() {
+    if (running) persistRun();
+    running = false;
+    paused = false;
+    keys = {};
   }
 
-  function togglePause(force) {
-    if (state !== "playing" && state !== "paused") return;
-    const nextPaused = typeof force === "boolean" ? force : state === "playing";
-    state = nextPaused ? "paused" : "playing";
-    if (nextPaused) resetTouches();
-    AUDIO.play("ui");
-    if (cb.onPauseChange) cb.onPauseChange(nextPaused, getSnapshot());
-  }
+  function init(refs, cbs) {
+    canvas = refs.canvas;
+    ctx = canvas.getContext('2d');
+    minimapCanvas = refs.minimapCanvas;
+    minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+    uiRefs = refs;
+    if (cbs) callbacks = Object.assign(callbacks, cbs);
 
-  function returnToTitle() {
-    state = "title";
-    resetTouches();
-    if (cb.onPauseChange) cb.onPauseChange(false, getSnapshot());
-  }
-
-  function getSnapshot() {
-    let boss = null;
-    if (currentRoom) {
-      for (let i = 0; i < currentRoom.enemies.length; i++) {
-        if (currentRoom.enemies[i].isBoss) {
-          boss = currentRoom.enemies[i];
-          break;
-        }
-      }
+    bindTouchStick(refs.leftPadZone, refs.moveBase, refs.moveKnob, moveStick, 40);
+    bindTouchStick(refs.rightPadZone, refs.aimBase, refs.aimKnob, aimStick, 40);
+    if (refs.btnStep) {
+      refs.btnStep.addEventListener('pointerdown', function (ev) {
+        ev.preventDefault();
+        Save.unlockAudio();
+        tryStep();
+      }, { passive: false });
     }
-    const mapFlag = minimapDirty;
-    minimapDirty = false;
-    return {
-      state: state,
-      floor: floorNum,
-      score: score,
-      kills: kills,
-      hp: player ? player.hp : 0,
-      maxHp: player ? player.maxHp : 6,
-      shards: player ? player.shards : 0,
-      keys: player ? player.keys : 0,
-      bombs: player ? player.bombs : 0,
-      damage: player ? Math.round(player.damage) : 0,
-      fireRate: player ? player.fireRate.toFixed(1) : "0.0",
-      activeCharge: player ? player.activeCharge : 0,
-      activeMaxCharge: player ? player.activeMaxCharge : 3,
-      hasRhoAias: player ? (player.hasRhoAias && player.rhoAiasActive) : false,
-      items: player ? player.items.map(function (it) { return it.name; }) : [],
-      boss: boss ? { name: boss.name, hp: boss.hp, maxHp: boss.maxHp } : null,
-      minimapDirty: mapFlag,
-      minimap: floorData && currentRoom ? {
-        rooms: floorData.list.map(function (r) {
-          return { gx: r.gx, gy: r.gy, type: r.type, visited: r.visited, current: r === currentRoom };
-        })
-      } : null
-    };
+    if (refs.btnNp) {
+      refs.btnNp.addEventListener('pointerdown', function (ev) {
+        ev.preventDefault();
+        Save.unlockAudio();
+        tryFireNp();
+      }, { passive: false });
+    }
+
+    bindInputs();
+    resize();
+    lastTime = 0;
+    rafId = global.requestAnimationFrame(loop);
   }
 
-  const GameEngine = {
-    init: function (canvasEl, callbacks) {
-      canvas = canvasEl;
-      ctx = canvas.getContext("2d");
-      cb = callbacks || {};
-
-      // Warm up backdrops once
-      ART.getRoomBackdrop("start");
-      ART.getRoomBackdrop("normal");
-      ART.getRoomBackdrop("treasure");
-      ART.getRoomBackdrop("boss");
-
-      resize();
-      window.addEventListener("resize", resize);
-      window.addEventListener("orientationchange", resize);
-      window.addEventListener("keydown", onKeyDown);
-      window.addEventListener("keyup", onKeyUp);
-      canvas.addEventListener("touchstart", onTouchStart, { passive: false });
-      canvas.addEventListener("touchmove", onTouchMove, { passive: false });
-      canvas.addEventListener("touchend", onTouchEnd, { passive: false });
-      canvas.addEventListener("touchcancel", onTouchEnd, { passive: false });
-
-      lastTime = performance.now();
-      rafId = requestAnimationFrame(frame);
-    },
-
-    startNewRun: startNewRun,
-    togglePause: togglePause,
-    returnToTitle: returnToTitle,
-    triggerNP: triggerNP,
-    placeBomb: placeBomb,
-    getSnapshot: getSnapshot,
-    getState: function () { return state; },
-    resize: resize
+  // Self-reporting debug instrumentation (gamedev-gameplay-systems / verification)
+  global.TRACE_DEBUG = {
+    getState: function () {
+      if (!run) return { running: false };
+      var r = currentRoom();
+      return {
+        running: running,
+        paused: paused,
+        fps: Math.round(fpsEst),
+        floor: run.floorNum,
+        roomKey: run.roomKey,
+        roomType: r ? r.type : null,
+        roomCleared: r ? r.cleared : null,
+        player: { x: Math.round(run.player.x), y: Math.round(run.player.y), hp: run.player.hp, ward: run.player.wardHp, qp: run.player.qp, np: run.player.npCharges },
+        enemies: run.enemies.length,
+        hasBoss: !!run.boss,
+        projectiles: run.projectiles.length,
+        touches: { move: moveStick.id, aim: aimStick.id }
+      };
+    }
   };
 
-  window.GameEngine = GameEngine;
-})();
+  global.Engine = {
+    init: init,
+    startNewRun: startNewRun,
+    resumeSavedRun: resumeSavedRun,
+    setPaused: setPaused,
+    stopToTitle: stopToTitle,
+    tryStep: tryStep,
+    tryFireNp: tryFireNp,
+    isRunning: function () { return running; },
+    isPaused: function () { return paused; }
+  };
+})(window);
