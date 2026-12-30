@@ -384,6 +384,133 @@
     return c;
   }
 
+  // ---------- Pre-Baked Glow Sprites, Braziers, Motes & Vignette ----------
+  var glowCache = {};
+  var vignetteCache = {};
+
+  function hexToRgb(hex) {
+    var clean = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+    var num = parseInt(clean, 16);
+    return ((num >> 16) & 255) + ',' + ((num >> 8) & 255) + ',' + (num & 255);
+  }
+
+  function getGlowSprite(hex, size) {
+    var s = size || 128;
+    var key = hex + '_' + s;
+    if (glowCache[key]) return glowCache[key];
+    var c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    var gctx = c.getContext('2d');
+    var rgb = hexToRgb(hex);
+    var half = s * 0.5;
+    var grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, 'rgba(' + rgb + ', 0.92)');
+    grad.addColorStop(0.28, 'rgba(' + rgb + ', 0.42)');
+    grad.addColorStop(0.65, 'rgba(' + rgb + ', 0.10)');
+    grad.addColorStop(1, 'rgba(' + rgb + ', 0)');
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, s, s);
+    glowCache[key] = c;
+    return c;
+  }
+
+  function getVignetteCanvas(floorTheme) {
+    var key = 'v' + floorTheme.index;
+    if (vignetteCache[key]) return vignetteCache[key];
+    var c = document.createElement('canvas');
+    c.width = ROOM.W;
+    c.height = ROOM.H;
+    var vctx = c.getContext('2d');
+    var grad = vctx.createRadialGradient(ROOM.W * 0.5, ROOM.H * 0.48, ROOM.H * 0.28, ROOM.W * 0.5, ROOM.H * 0.5, ROOM.W * 0.62);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.7, 'rgba(8,5,14,0.12)');
+    grad.addColorStop(1, floorTheme.vignette || 'rgba(8,5,14,0.44)');
+    vctx.fillStyle = grad;
+    vctx.fillRect(0, 0, ROOM.W, ROOM.H);
+    vignetteCache[key] = c;
+    return c;
+  }
+
+  function drawRoomAtmosphere(ctx, floorTheme, roomType, time) {
+    var flameHex = floorTheme.index === 2 ? '#7be89a' : (floorTheme.index === 3 ? '#ff5268' : '#ff9f43');
+    var coreHex = floorTheme.index === 2 ? '#e2fff0' : '#fff3c4';
+    var glow = getGlowSprite(flameHex, 160);
+
+    // Special room ambient center wash (subtle floor storytelling)
+    if (roomType === 'treasure' || roomType === 'shop' || roomType === 'boss') {
+      var rHex = roomType === 'treasure' ? '#ffd36b' : (roomType === 'shop' ? '#57d4e6' : '#ff334d');
+      var rGlow = getGlowSprite(rHex, 256);
+      var rPulse = (roomType === 'boss' ? 0.14 : 0.22) + Math.sin(time * 2.1) * 0.04;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = rPulse;
+      var sz = roomType === 'boss' ? 460 : 340;
+      ctx.drawImage(rGlow, ROOM.W * 0.5 - sz * 0.5, ROOM.H * 0.5 - sz * 0.5, sz, sz);
+      ctx.restore();
+    }
+
+    // 4 animated corner brazier light pools & flickering flames
+    var corners = [
+      [ROOM.WALL + 24, ROOM.WALL + 24],
+      [ROOM.W - ROOM.WALL - 24, ROOM.WALL + 24],
+      [ROOM.WALL + 24, ROOM.H - ROOM.WALL - 24],
+      [ROOM.W - ROOM.WALL - 24, ROOM.H - ROOM.WALL - 24]
+    ];
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = 0; i < corners.length; i++) {
+      var pt = corners[i];
+      var flick = 0.88 + Math.sin(time * 9.5 + i * 2.1) * 0.08 + Math.sin(time * 16.3 + i * 1.4) * 0.04;
+      var rad = 112 * flick;
+      ctx.globalAlpha = 0.24 * flick;
+      ctx.drawImage(glow, pt[0] - rad, pt[1] - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
+
+    for (var j = 0; j < corners.length; j++) {
+      var bp = corners[j];
+      var sway = Math.sin(time * 11 + j * 1.9) * 2.2;
+      var h = 11 + Math.sin(time * 14 + j * 3.1) * 2.6;
+      ctx.fillStyle = flameHex;
+      ctx.beginPath();
+      ctx.moveTo(bp[0] - 6, bp[1] + 1);
+      ctx.quadraticCurveTo(bp[0] - 7, bp[1] - h * 0.6, bp[0] + sway, bp[1] - h);
+      ctx.quadraticCurveTo(bp[0] + 7, bp[1] - h * 0.6, bp[0] + 6, bp[1] + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = coreHex;
+      ctx.beginPath();
+      ctx.ellipse(bp[0] + sway * 0.35, bp[1] - 3, 3.2, 4.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawRoomMotesOverlay(ctx, floorTheme, time) {
+    // Pre-baked subtle outer vignette
+    ctx.drawImage(getVignetteCanvas(floorTheme), 0, 0);
+
+    // Lightweight deterministic floating dust / fireflies / embers
+    var moteColor = floorTheme.index === 2 ? '#a8ffc4' : (floorTheme.index === 3 ? '#ff8294' : '#ffe2a6');
+    var count = 10;
+    ctx.save();
+    ctx.fillStyle = moteColor;
+    for (var i = 0; i < count; i++) {
+      var sp = 0.08 + (i % 4) * 0.03;
+      var mx = ROOM.WALL + 30 + (((i * 97 + time * 14 * sp * 10) % (ROOM.W - ROOM.WALL * 2 - 60)));
+      var my = ROOM.H - ROOM.WALL - 24 - (((i * 61 + time * (16 + (i % 3) * 8)) % (ROOM.H - ROOM.WALL * 2 - 48)));
+      var drift = Math.sin(time * 1.8 + i * 1.3) * 14;
+      var alpha = 0.16 + 0.16 * (0.5 + 0.5 * Math.sin(time * 2.9 + i * 2.2));
+      ctx.globalAlpha = alpha;
+      var mr = 1.4 + (i % 3) * 0.7;
+      ctx.beginPath();
+      ctx.arc(mx + drift, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // ---------- Clean Vector Fallback Entity Renderers ----------
   function drawDoor(ctx, dir, targetType, open, time) {
     var dw = ROOM.DOOR_W;
@@ -1108,6 +1235,9 @@
   global.Art = {
     ASSET_MANIFEST: ASSET_MANIFEST,
     getRoomBackdrop: getRoomBackdrop,
+    getGlowSprite: getGlowSprite,
+    drawRoomAtmosphere: drawRoomAtmosphere,
+    drawRoomMotesOverlay: drawRoomMotesOverlay,
     drawSpriteAnim: drawSpriteAnim,
     drawDoor: drawDoor,
     drawPillar: drawPillar,
