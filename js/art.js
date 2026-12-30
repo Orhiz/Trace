@@ -386,7 +386,7 @@
 
     var speed = Math.hypot(p.vx, p.vy);
     var bob = speed > 22 ? Math.sin(time * 14) * 2.2 : Math.sin(time * 3.5) * 0.9;
-    var sway = Math.clamp ? 0 : Math.max(-1, Math.min(1, p.vx / 220));
+    var sway = Math.max(-1, Math.min(1, p.vx / 220));
 
     ctx.save();
     ctx.translate(p.x, p.y + bob);
