@@ -1,192 +1,181 @@
-(function () {
-  "use strict";
+/* TRACE ON: Fuyuki Sanctum — Persistence & Synthesized Web Audio SFX */
+(function (global) {
+  'use strict';
 
-  const STORAGE_KEY = "trace_grail_save_v1";
+  var STORAGE_META = 'traceon_meta_v1';
+  var STORAGE_RUN = 'traceon_run_v1';
 
-  const DEFAULT_SAVE = {
+  var defaultMeta = {
     bestFloor: 1,
+    bestRooms: 0,
     bestScore: 0,
-    runs: 0,
-    totalKills: 0,
-    muted: false
+    muted: false,
+    autoAim: false,
+    reduceShake: false,
+    showHints: true
   };
 
-  let cachedSave = null;
-
-  const GameSave = {
-    load: function () {
-      if (cachedSave) return cachedSave;
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          cachedSave = Object.assign({}, DEFAULT_SAVE, parsed);
-        } else {
-          cachedSave = Object.assign({}, DEFAULT_SAVE);
-        }
-      } catch (e) {
-        cachedSave = Object.assign({}, DEFAULT_SAVE);
-      }
-      return cachedSave;
-    },
-
-    save: function (patch) {
-      const current = this.load();
-      Object.assign(current, patch || {});
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-      } catch (e) {
-        // Ignore storage quota errors in restricted webviews
-      }
-      return current;
-    },
-
-    recordRun: function (summary) {
-      const s = this.load();
-      return this.save({
-        bestFloor: Math.max(s.bestFloor, summary.floor || 1),
-        bestScore: Math.max(s.bestScore, summary.score || 0),
-        runs: s.runs + 1,
-        totalKills: s.totalKills + (summary.kills || 0)
-      });
-    },
-
-    isMuted: function () {
-      return Boolean(this.load().muted);
-    },
-
-    setMuted: function (flag) {
-      this.save({ muted: Boolean(flag) });
-      GameAudio.setMuted(flag);
-    }
-  };
-
-  // Synthesized Web Audio SFX (zero external audio files)
-  let audioCtx = null;
-  let muted = false;
-
-  function ensureCtx() {
-    if (muted) return null;
+  function safeGet(key) {
     try {
-      if (!audioCtx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (AC) audioCtx = new AC();
-      }
-      if (audioCtx && audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
-        const res = audioCtx.resume();
-        if (res && typeof res.catch === "function") {
-          res.catch(function () {});
-        }
-      }
-    } catch (e) {
+      var raw = global.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (err) {
       return null;
     }
-    return audioCtx;
   }
 
-  function tone(freqStart, freqEnd, duration, type, volume, delay) {
+  function safeSet(key, val) {
     try {
-      const ctx = ensureCtx();
-      if (!ctx) return;
-      const t0 = ctx.currentTime + (delay || 0);
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type || "triangle";
-      osc.frequency.setValueAtTime(freqStart, t0);
-      if (freqEnd && freqEnd !== freqStart) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + duration);
-      }
-      gain.gain.setValueAtTime(Math.max(0.0001, volume || 0.08), t0);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + duration + 0.01);
-    } catch (e) {
-      // Ignore Web Audio errors on restricted mobile webviews
+      global.localStorage.setItem(key, JSON.stringify(val));
+      return true;
+    } catch (err) {
+      return false;
     }
   }
 
-  const GameAudio = {
-    unlock: function () {
-      muted = GameSave.isMuted();
-      ensureCtx();
-    },
+  function safeRemove(key) {
+    try {
+      global.localStorage.removeItem(key);
+    } catch (err) {
+      /* ignore */
+    }
+  }
 
-    setMuted: function (flag) {
-      muted = Boolean(flag);
-    },
+  var meta = Object.assign({}, defaultMeta, safeGet(STORAGE_META) || {});
 
-    play: function (name) {
-      if (muted) return;
-      switch (name) {
-        case "shoot":
-          tone(760, 320, 0.075, "triangle", 0.055);
-          break;
-        case "hit":
-          tone(210, 95, 0.06, "square", 0.045);
-          break;
-        case "enemyDie":
-          tone(300, 75, 0.16, "sawtooth", 0.065);
-          break;
-        case "playerHurt":
-          tone(180, 62, 0.22, "sawtooth", 0.11);
-          tone(120, 50, 0.18, "square", 0.06, 0.04);
-          break;
-        case "aias":
-          tone(520, 980, 0.18, "sine", 0.09);
-          tone(780, 1240, 0.14, "triangle", 0.06, 0.06);
-          break;
-        case "pickup":
-          tone(523, 784, 0.1, "sine", 0.08);
-          break;
-        case "item":
-          tone(440, 440, 0.09, "triangle", 0.08, 0);
-          tone(554, 554, 0.09, "triangle", 0.08, 0.08);
-          tone(659, 880, 0.22, "triangle", 0.09, 0.16);
-          break;
-        case "doorOpen":
-          tone(330, 520, 0.18, "triangle", 0.07);
-          break;
-        case "doorLock":
-          tone(190, 110, 0.14, "square", 0.05);
-          break;
-        case "np":
-          tone(220, 660, 0.28, "sawtooth", 0.08);
-          tone(440, 880, 0.34, "triangle", 0.07, 0.08);
-          break;
-        case "bossDash":
-          tone(480, 130, 0.22, "sawtooth", 0.09);
-          break;
-        case "bossThrow":
-          tone(640, 260, 0.14, "square", 0.065);
-          break;
-        case "portal":
-          tone(392, 784, 0.28, "sine", 0.09);
-          tone(587, 1174, 0.26, "triangle", 0.07, 0.1);
-          break;
-        case "ui":
-          tone(480, 600, 0.05, "sine", 0.05);
-          break;
-        case "bombPlace":
-          tone(260, 180, 0.09, "triangle", 0.08);
-          break;
-        case "explode":
-          tone(140, 34, 0.32, "sawtooth", 0.14);
-          tone(95, 28, 0.36, "square", 0.09, 0.03);
-          break;
-        case "unlock":
-          tone(523, 659, 0.09, "triangle", 0.08, 0);
-          tone(784, 1046, 0.16, "sine", 0.09, 0.08);
-          break;
-        case "locked":
-          tone(160, 120, 0.08, "square", 0.06, 0);
-          tone(130, 95, 0.1, "square", 0.06, 0.09);
-          break;
+  function saveMeta() {
+    safeSet(STORAGE_META, meta);
+  }
+
+  function recordRunBest(floorNum, roomsCleared, score) {
+    var changed = false;
+    if (floorNum > meta.bestFloor) { meta.bestFloor = floorNum; changed = true; }
+    if (roomsCleared > meta.bestRooms) { meta.bestRooms = roomsCleared; changed = true; }
+    if (score > meta.bestScore) { meta.bestScore = score; changed = true; }
+    if (changed) saveMeta();
+  }
+
+  function saveRun(snapshot) {
+    if (!snapshot) return false;
+    return safeSet(STORAGE_RUN, snapshot);
+  }
+
+  function loadRun() {
+    var run = safeGet(STORAGE_RUN);
+    if (!run || !run.version || !run.floorData || !run.player) return null;
+    return run;
+  }
+
+  function clearRun() {
+    safeRemove(STORAGE_RUN);
+  }
+
+  // ---------- Web Audio Synth SFX (zero external audio files) ----------
+  var audioCtx = null;
+
+  function unlockAudio() {
+    if (meta.muted) return;
+    if (!audioCtx) {
+      var AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) return;
+      try {
+        audioCtx = new AC();
+      } catch (err) {
+        return;
       }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(function () {});
+    }
+  }
+
+  function tone(freqStart, freqEnd, dur, type, vol, delay) {
+    if (meta.muted || !audioCtx || audioCtx.state !== 'running') return;
+    var t0 = audioCtx.currentTime + (delay || 0);
+    var osc = audioCtx.createOscillator();
+    var gain = audioCtx.createGain();
+    osc.type = type || 'triangle';
+    osc.frequency.setValueAtTime(freqStart, t0);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(25, freqEnd), t0 + dur);
+    }
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(vol || 0.08, t0 + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.015);
+  }
+
+  var SFX = {
+    throwBlade: function (isOveredge) {
+      if (isOveredge) {
+        tone(960, 260, 0.13, 'sawtooth', 0.065);
+        tone(1420, 620, 0.09, 'triangle', 0.045, 0.01);
+      } else {
+        tone(760, 290, 0.08, 'triangle', 0.05);
+      }
+    },
+    hitEnemy: function (heavy) {
+      tone(heavy ? 180 : 280, 90, heavy ? 0.12 : 0.065, 'square', heavy ? 0.08 : 0.045);
+    },
+    enemyDie: function () {
+      tone(220, 70, 0.18, 'sawtooth', 0.07);
+      tone(440, 180, 0.11, 'triangle', 0.04, 0.02);
+    },
+    playerHit: function () {
+      tone(150, 52, 0.24, 'sawtooth', 0.11);
+      tone(96, 48, 0.2, 'square', 0.07, 0.02);
+    },
+    wardBreak: function () {
+      tone(880, 240, 0.22, 'sine', 0.08);
+      tone(1280, 600, 0.14, 'triangle', 0.06);
+    },
+    step: function () {
+      tone(480, 190, 0.09, 'sine', 0.055);
+    },
+    npFire: function () {
+      tone(300, 1180, 0.18, 'sawtooth', 0.08);
+      tone(660, 1480, 0.24, 'triangle', 0.065, 0.05);
+    },
+    npBoom: function () {
+      tone(120, 32, 0.42, 'sawtooth', 0.14);
+      tone(280, 58, 0.34, 'square', 0.09, 0.02);
+      tone(900, 220, 0.26, 'triangle', 0.06, 0.03);
+    },
+    pickup: function () {
+      tone(640, 980, 0.1, 'triangle', 0.065);
+    },
+    relic: function () {
+      tone(523, 523, 0.11, 'triangle', 0.07, 0);
+      tone(659, 659, 0.12, 'triangle', 0.07, 0.09);
+      tone(784, 1046, 0.26, 'sine', 0.08, 0.18);
+    },
+    doorOpen: function () {
+      tone(180, 360, 0.14, 'triangle', 0.07);
+      tone(270, 540, 0.18, 'sine', 0.06, 0.07);
+    },
+    urnBreak: function () {
+      tone(310, 110, 0.09, 'square', 0.05);
+    },
+    click: function () {
+      tone(560, 420, 0.045, 'triangle', 0.045);
+    },
+    bossSpawn: function () {
+      tone(110, 58, 0.46, 'sawtooth', 0.11);
+      tone(165, 78, 0.42, 'square', 0.07, 0.12);
     }
   };
 
-  window.GameSave = GameSave;
-  window.GameAudio = GameAudio;
-})();
+  global.Save = {
+    meta: meta,
+    saveMeta: saveMeta,
+    recordRunBest: recordRunBest,
+    saveRun: saveRun,
+    loadRun: loadRun,
+    clearRun: clearRun,
+    unlockAudio: unlockAudio,
+    SFX: SFX
+  };
+})(window);
