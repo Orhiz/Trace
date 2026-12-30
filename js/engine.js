@@ -446,6 +446,8 @@
       boss: null,
       projectiles: [],
       particles: [],
+      rings: [],
+      slashes: [],
       floatTexts: [],
       activePillars: []
     };
@@ -480,6 +482,8 @@
       boss: null,
       projectiles: [],
       particles: [],
+      rings: [],
+      slashes: [],
       floatTexts: [],
       activePillars: []
     };
@@ -656,6 +660,18 @@
     run.floatTexts.push({ x: x, y: y, text: text, color: color || '#fff', life: 0.55 });
   }
 
+  function spawnRing(x, y, maxR, color, dur, width) {
+    if (!run.rings) run.rings = [];
+    if (run.rings.length > 18) run.rings.shift();
+    run.rings.push({ x: x, y: y, r: 8, maxR: maxR, color: color, life: dur || 0.28, maxLife: dur || 0.28, w: width || 3 });
+  }
+
+  function spawnSlash(x, y, angle, color, size) {
+    if (!run.slashes) run.slashes = [];
+    if (run.slashes.length > 16) run.slashes.shift();
+    run.slashes.push({ x: x, y: y, angle: angle, color: color || '#ffffff', size: size || 22, life: 0.14, maxLife: 0.14 });
+  }
+
   function triggerShake(mag, dur) {
     if (Save.meta.reduceShake) return;
     if (mag > shakeMag || dur > shakeTime) {
@@ -689,6 +705,7 @@
     p.stepCdTimer = p.stepCooldown;
     p.invuln = Math.max(p.invuln, p.stepIframes);
     Save.SFX.step();
+    spawnRing(p.x, p.y, 44, '#7cf0ff', 0.22, 2.4);
     spawnBurst(p.x, p.y, '#88d4e0', 7, 150, 3);
   }
 
@@ -750,6 +767,9 @@
     triggerShake(10, 0.28);
     triggerHitstop(0.065);
     stampScorch(x, y, splashR);
+    spawnRing(x, y, splashR * 0.65, '#ffffff', 0.18, 6);
+    spawnRing(x, y, splashR * 1.05, '#c48eff', 0.32, 4.5);
+    spawnRing(x, y, splashR * 1.25, '#ff7fb8', 0.42, 2.6);
     spawnBurst(x, y, '#d5a8ff', 22, 340, 5.5);
     spawnBurst(x, y, '#ff7fb8', 16, 260, 4);
 
@@ -881,6 +901,7 @@
     p.invuln = D.ARCHER_BASE.invulnHit;
     triggerHitstop(0.055);
     triggerShake(9, 0.24);
+    spawnRing(p.x, p.y, 58, p.wardHp > 0 ? '#ff94c8' : '#ff4e60', 0.26, 3.5);
     spawnBurst(p.x, p.y, '#ff4e60', 14, 240, 4);
 
     if (p.wardHp > 0) {
@@ -946,6 +967,7 @@
     e.flash = 0.08;
     if (run.player.curseSlow > 0) e.slowTimer = 1.6 + run.player.curseSlow * 0.5;
     Save.SFX.hitEnemy(isHeavy);
+    spawnSlash(e.x, e.y, Math.random() * Math.PI * 2, isHeavy ? '#ff8ca0' : '#ffffff', isHeavy ? 30 : 20);
     spawnBurst(e.x, e.y, isHeavy ? '#ffb3c0' : '#ffffff', isHeavy ? 8 : 4, 180, 3);
     addFloatText(e.x, e.y - e.radius - 8, Math.round(dmg).toString(), isHeavy ? '#ffe08a' : '#ffffff');
 
@@ -955,6 +977,7 @@
       Save.SFX.enemyDie();
       var decCol = e.kind === 'wisp' ? '#582e82' : (e.kind === 'mud' || e.kind === 'mudMini' ? '#1a0612' : '#cfc5b4');
       stampSplatter(e.x, e.y, decCol, 7, 20);
+      spawnRing(e.x, e.y, 46, e.kind === 'wisp' ? '#c89bff' : '#ffe8c2', 0.24, 2.8);
       spawnBurst(e.x, e.y, e.kind === 'wisp' ? '#b06cff' : '#e6dfd1', 12, 210, 3.8);
 
       // Split Grail Sludge into 2 minis
@@ -1001,6 +1024,8 @@
       triggerHitstop(0.08);
       stampScorch(b.x, b.y, 130);
       stampSplatter(b.x, b.y, '#330d18', 14, 42);
+      spawnRing(b.x, b.y, 120, '#fff0c4', 0.34, 6);
+      spawnRing(b.x, b.y, 165, '#ff5268', 0.5, 3.5);
       spawnBurst(b.x, b.y, '#ff7fb8', 28, 360, 5.5);
       run.boss = null;
       run.projectiles = run.projectiles.filter(function (pr) { return pr.friendly; });
@@ -1521,6 +1546,21 @@
       pt.vy *= 0.92;
       if (pt.life <= 0) run.particles.splice(f, 1);
     }
+    if (run.rings) {
+      for (var rg = run.rings.length - 1; rg >= 0; rg--) {
+        var rObj = run.rings[rg];
+        rObj.life -= dt;
+        var rp = 1 - Math.max(0, rObj.life / rObj.maxLife);
+        rObj.r = 8 + (rObj.maxR - 8) * (1 - Math.pow(1 - rp, 2));
+        if (rObj.life <= 0) run.rings.splice(rg, 1);
+      }
+    }
+    if (run.slashes) {
+      for (var sl = run.slashes.length - 1; sl >= 0; sl--) {
+        run.slashes[sl].life -= dt;
+        if (run.slashes[sl].life <= 0) run.slashes.splice(sl, 1);
+      }
+    }
     for (var t = run.floatTexts.length - 1; t >= 0; t--) {
       var ft = run.floatTexts[t];
       ft.life -= dt;
@@ -1634,11 +1674,15 @@
         ctx.save();
         ctx.translate(p.x + Math.cos(oa) * 46, p.y + Math.sin(oa) * 46);
         ctx.rotate(oa + Math.PI * 0.5);
-        ctx.fillStyle = '#ffd28a';
-        ctx.strokeStyle = '#5a2810';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(-3, -12, 6, 24);
-        ctx.strokeRect(-3, -12, 6, 24);
+        if (Art.drawUbwSword) {
+          Art.drawUbwSword(ctx, 0, 0, 0);
+        } else {
+          ctx.fillStyle = '#ffd28a';
+          ctx.strokeStyle = '#5a2810';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(-3, -12, 6, 24);
+          ctx.strokeRect(-3, -12, 6, 24);
+        }
         ctx.restore();
       }
     }
@@ -1660,16 +1704,53 @@
     }
     ctx.globalAlpha = 1;
 
-    // Floating damage/ward numbers
-    ctx.font = 'bold 16px system-ui, sans-serif';
+    // Expanding shockwave rings
+    if (run.rings) {
+      for (var rg = 0; rg < run.rings.length; rg++) {
+        var rObj = run.rings[rg];
+        var rf = Math.max(0, rObj.life / rObj.maxLife);
+        ctx.globalAlpha = rf * 0.85;
+        ctx.strokeStyle = rObj.color;
+        ctx.lineWidth = rObj.w * rf + 0.8;
+        ctx.beginPath(); ctx.arc(rObj.x, rObj.y, rObj.r, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Directional hit slash arcs
+    if (run.slashes) {
+      for (var sl = 0; sl < run.slashes.length; sl++) {
+        var sObj = run.slashes[sl];
+        var sf = Math.max(0, sObj.life / sObj.maxLife);
+        ctx.save();
+        ctx.translate(sObj.x, sObj.y);
+        ctx.rotate(sObj.angle);
+        ctx.globalAlpha = sf;
+        ctx.fillStyle = sObj.color;
+        ctx.beginPath();
+        ctx.moveTo(-sObj.size, 0); ctx.quadraticCurveTo(0, -5 * sf, sObj.size, 0);
+        ctx.quadraticCurveTo(0, 5 * sf, -sObj.size, 0);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Floating damage/ward numbers with crisp pop scale
     ctx.textAlign = 'center';
     for (var t = 0; t < run.floatTexts.length; t++) {
       var ft = run.floatTexts[t];
-      ctx.globalAlpha = Math.max(0, ft.life / 0.55);
-      ctx.fillStyle = '#000';
-      ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
+      var lf = Math.max(0, ft.life / 0.55);
+      var pop = lf > 0.8 ? 1 + (lf - 0.8) * 1.4 : 1;
+      ctx.save();
+      ctx.translate(ft.x, ft.y);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = Math.min(1, lf * 1.5);
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillStyle = '#12080e';
+      ctx.fillText(ft.text, 1.5, 1.5);
       ctx.fillStyle = ft.color;
-      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.fillText(ft.text, 0, 0);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
 
