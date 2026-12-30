@@ -548,6 +548,9 @@
     clearDecals();
     run.projectiles = [];
     run.enemies = [];
+    run.rings = [];
+    run.slashes = [];
+    run.floatTexts = [];
     run.boss = null;
     run.doorLock = 0.38;
 
