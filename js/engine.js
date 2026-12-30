@@ -696,11 +696,13 @@
     spawnBurst(x, y, '#d5a8ff', 22, 340, 5.5);
     spawnBurst(x, y, '#ff7fb8', 16, 260, 4);
 
-    // Clear enemy bullets caught inside Broken Phantasm shockwave
-    run.projectiles = run.projectiles.filter(function (pr) {
-      if (pr.friendly) return true;
-      return dist(x, y, pr.x, pr.y) > splashR;
-    });
+    // Mark enemy bullets caught inside Broken Phantasm shockwave (swept safely after loop)
+    for (var ci = 0; ci < run.projectiles.length; ci++) {
+      var cp = run.projectiles[ci];
+      if (!cp.friendly && dist(x, y, cp.x, cp.y) <= splashR) {
+        cp._dead = true;
+      }
+    }
 
     // Damage enemies & urns in splash
     for (var i = run.enemies.length - 1; i >= 0; i--) {
@@ -1268,6 +1270,7 @@
     // Projectiles update & collisions
     for (var pi = run.projectiles.length - 1; pi >= 0; pi--) {
       var pr = run.projectiles[pi];
+      if (pr._dead) continue;
       pr.life -= dt;
 
       // Gentle Hrunting homing on friendly shots
@@ -1300,7 +1303,7 @@
       if (hitWall || pr.life <= 0) {
         if (pr.isNp) detonateNp(clamp(pr.x, ROOM.MIN_X + 16, ROOM.MAX_X - 16), clamp(pr.y, ROOM.MIN_Y + 16, ROOM.MAX_Y - 16), pr.damage, p.npSplash);
         else spawnBurst(pr.x, pr.y, pr.friendly ? '#f4f6fc' : (pr.color || '#ff4e60'), 3, 100, 2.2);
-        run.projectiles.splice(pi, 1);
+        pr._dead = true;
         continue;
       }
 
@@ -1346,16 +1349,19 @@
           }
         }
         if (consumed) {
-          run.projectiles.splice(pi, 1);
+          pr._dead = true;
           continue;
         }
       } else {
         if (dist(pr.x, pr.y, p.x, p.y) < pr.radius + p.radius - 4) {
           damagePlayer(1);
-          run.projectiles.splice(pi, 1);
+          pr._dead = true;
           continue;
         }
       }
+    }
+    for (var sw = run.projectiles.length - 1; sw >= 0; sw--) {
+      if (run.projectiles[sw]._dead) run.projectiles.splice(sw, 1);
     }
 
     // Pickups collection (with soft magnet when close)
