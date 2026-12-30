@@ -56,6 +56,61 @@
   // Dynamic UI element references updated lightly for sticks/cooldowns
   var uiRefs = {};
 
+  // Persistent offscreen battle decal layer (cleared on room change, 0 ongoing GC cost)
+  var decalCanvas = null;
+  var decalCtx = null;
+
+  function ensureDecalLayer() {
+    if (!decalCanvas) {
+      decalCanvas = document.createElement('canvas');
+      decalCanvas.width = ROOM.W;
+      decalCanvas.height = ROOM.H;
+      decalCtx = decalCanvas.getContext('2d');
+    }
+  }
+
+  function clearDecals() {
+    ensureDecalLayer();
+    decalCtx.clearRect(0, 0, ROOM.W, ROOM.H);
+  }
+
+  function stampScorch(x, y, radius) {
+    ensureDecalLayer();
+    var r = Math.min(82, radius * 0.62);
+    var g = decalCtx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, 'rgba(10, 6, 16, 0.62)');
+    g.addColorStop(0.55, 'rgba(42, 18, 56, 0.34)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    decalCtx.fillStyle = g;
+    decalCtx.beginPath(); decalCtx.arc(x, y, r, 0, Math.PI * 2); decalCtx.fill();
+    decalCtx.strokeStyle = 'rgba(198, 128, 255, 0.22)';
+    decalCtx.lineWidth = 1.6;
+    for (var i = 0; i < 6; i++) {
+      var a = (i * Math.PI) / 3 + randRange(-0.25, 0.25);
+      decalCtx.beginPath();
+      decalCtx.moveTo(x + Math.cos(a) * 8, y + Math.sin(a) * 8);
+      decalCtx.lineTo(x + Math.cos(a) * r * 0.85, y + Math.sin(a) * r * 0.85);
+      decalCtx.stroke();
+    }
+  }
+
+  function stampSplatter(x, y, color, count, spread) {
+    ensureDecalLayer();
+    decalCtx.save();
+    decalCtx.fillStyle = color;
+    for (var i = 0; i < count; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var d = Math.random() * spread;
+      var rx = randRange(2.5, 6.5);
+      var ry = randRange(2.0, 5.2);
+      decalCtx.globalAlpha = randRange(0.22, 0.44);
+      decalCtx.beginPath();
+      decalCtx.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d, rx, ry, a, 0, Math.PI * 2);
+      decalCtx.fill();
+    }
+    decalCtx.restore();
+  }
+
   function randRange(a, b) {
     return a + Math.random() * (b - a);
   }
@@ -486,6 +541,7 @@
     var room = currentRoom();
     room.visited = true;
     run.activePillars = getPillars(room);
+    clearDecals();
     run.projectiles = [];
     run.enemies = [];
     run.boss = null;
@@ -693,6 +749,7 @@
     Save.SFX.npBoom();
     triggerShake(10, 0.28);
     triggerHitstop(0.065);
+    stampScorch(x, y, splashR);
     spawnBurst(x, y, '#d5a8ff', 22, 340, 5.5);
     spawnBurst(x, y, '#ff7fb8', 16, 260, 4);
 
@@ -805,6 +862,7 @@
     if (!u.alive) return;
     u.alive = false;
     Save.SFX.urnBreak();
+    stampSplatter(u.x, u.y, '#6e4a3d', 6, 18);
     spawnBurst(u.x, u.y, '#9e725e', 9, 170, 3.8);
     var room = currentRoom();
     var r = Math.random();
@@ -895,6 +953,8 @@
       run.enemies.splice(index, 1);
       run.score += e.score;
       Save.SFX.enemyDie();
+      var decCol = e.kind === 'wisp' ? '#582e82' : (e.kind === 'mud' || e.kind === 'mudMini' ? '#1a0612' : '#cfc5b4');
+      stampSplatter(e.x, e.y, decCol, 7, 20);
       spawnBurst(e.x, e.y, e.kind === 'wisp' ? '#b06cff' : '#e6dfd1', 12, 210, 3.8);
 
       // Split Grail Sludge into 2 minis
@@ -939,6 +999,8 @@
       Save.SFX.npBoom();
       triggerShake(12, 0.35);
       triggerHitstop(0.08);
+      stampScorch(b.x, b.y, 130);
+      stampSplatter(b.x, b.y, '#330d18', 14, 42);
       spawnBurst(b.x, b.y, '#ff7fb8', 28, 360, 5.5);
       run.boss = null;
       run.projectiles = run.projectiles.filter(function (pr) { return pr.friendly; });
@@ -1522,6 +1584,8 @@
 
     // Pre-baked static stone room backdrop (single drawImage call!)
     ctx.drawImage(Art.getRoomBackdrop(theme), 0, 0);
+    if (decalCanvas) ctx.drawImage(decalCanvas, 0, 0);
+    if (Art.drawRoomAtmosphere) Art.drawRoomAtmosphere(ctx, theme, room.type, simTime);
 
     // Doors
     Object.keys(room.doors).forEach(function (dir) {
@@ -1608,6 +1672,8 @@
       ctx.fillText(ft.text, ft.x, ft.y);
     }
     ctx.globalAlpha = 1;
+
+    if (Art.drawRoomMotesOverlay) Art.drawRoomMotesOverlay(ctx, theme, simTime);
 
     if (fadeAlpha > 0) {
       ctx.fillStyle = 'rgba(8, 5, 11, ' + fadeAlpha + ')';
