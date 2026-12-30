@@ -1,283 +1,355 @@
-(function () {
-  "use strict";
+/* TRACE ON: Fuyuki Sanctum — UI Shell, HUD, Modals & Boot Controller */
+(function (global) {
+  'use strict';
 
-  const SAVE = window.GameSave;
-  const AUDIO = window.GameAudio;
-  const ART = window.GameArt;
-  const ENGINE = window.GameEngine;
+  var D = global.DATA;
+  var Save = global.Save;
+  var Engine = global.Engine;
 
-  let el = {};
-  let toastTimer = 0;
-
-  function cacheDom() {
-    el = {
-      canvas: document.getElementById("game-canvas"),
-      hud: document.getElementById("hud"),
-      hearts: document.getElementById("hud-hearts"),
-      floor: document.getElementById("hud-floor"),
-      shards: document.getElementById("hud-shards"),
-      keys: document.getElementById("hud-keys"),
-      bombs: document.getElementById("hud-bombs"),
-      btnBomb: document.getElementById("btn-bomb"),
-      bombCount: document.getElementById("bomb-count"),
-      aias: document.getElementById("hud-aias"),
-      minimap: document.getElementById("minimap-canvas"),
-      btnMute: document.getElementById("btn-mute"),
-      btnPause: document.getElementById("btn-pause"),
-      btnNP: document.getElementById("btn-np"),
-      npPips: document.getElementById("np-pips"),
-      toast: document.getElementById("toast"),
-      toastTitle: document.getElementById("toast-title"),
-      toastSub: document.getElementById("toast-sub"),
-      bossWrap: document.getElementById("boss-bar-wrap"),
-      bossName: document.getElementById("boss-name"),
-      bossFill: document.getElementById("boss-fill"),
-
-      screenTitle: document.getElementById("screen-title"),
-      metaBestFloor: document.getElementById("meta-best-floor"),
-      metaBestScore: document.getElementById("meta-best-score"),
-      metaRuns: document.getElementById("meta-runs"),
-      btnPlay: document.getElementById("btn-play"),
-
-      screenPause: document.getElementById("screen-pause"),
-      pauseFloor: document.getElementById("pause-floor"),
-      pauseDmg: document.getElementById("pause-dmg"),
-      pauseRate: document.getElementById("pause-rate"),
-      pauseKills: document.getElementById("pause-kills"),
-      pauseItems: document.getElementById("pause-items"),
-      btnResume: document.getElementById("btn-resume"),
-      btnPauseMute: document.getElementById("btn-pause-mute"),
-      btnRestart: document.getElementById("btn-restart"),
-
-      screenGameOver: document.getElementById("screen-gameover"),
-      goFloor: document.getElementById("go-floor"),
-      goScore: document.getElementById("go-score"),
-      goKills: document.getElementById("go-kills"),
-      goShards: document.getElementById("go-shards"),
-      btnRetry: document.getElementById("btn-retry"),
-      btnTitle: document.getElementById("btn-title")
-    };
+  function $(id) {
+    return document.getElementById(id);
   }
 
-  function refreshMeta() {
-    const s = SAVE.load();
-    el.metaBestFloor.textContent = s.bestFloor;
-    el.metaBestScore.textContent = s.bestScore;
-    el.metaRuns.textContent = s.runs;
-    updateMuteLabels();
-  }
+  var refs = {
+    canvas: $('gameCanvas'),
+    hud: $('hud'),
+    hudHearts: $('hudHearts'),
+    hudQp: $('hudQp'),
+    hudNp: $('hudNp'),
+    hudFloor: $('hudFloor'),
+    minimapCanvas: $('minimapCanvas'),
+    btnMute: $('btnMute'),
+    btnPause: $('btnPause'),
+    bossBarWrap: $('bossBarWrap'),
+    bossName: $('bossName'),
+    bossBarFill: $('bossBarFill'),
+    toast: $('toast'),
+    touchLayer: $('touchLayer'),
+    leftPadZone: $('leftPadZone'),
+    moveBase: $('moveBase'),
+    moveKnob: $('moveKnob'),
+    rightPadZone: $('rightPadZone'),
+    aimBase: $('aimBase'),
+    aimKnob: $('aimKnob'),
+    btnStep: $('btnStep'),
+    stepCdRing: $('stepCdRing'),
+    btnNp: $('btnNp'),
+    npBadge: $('npBadge'),
+    npCdRing: $('npCdRing'),
+    titleScreen: $('titleScreen'),
+    btnContinue: $('btnContinue'),
+    btnPlay: $('btnPlay'),
+    btnTitleMute: $('btnTitleMute'),
+    btnTitleControls: $('btnTitleControls'),
+    bestRunMeta: $('bestRunMeta'),
+    pauseScreen: $('pauseScreen'),
+    pauseStats: $('pauseStats'),
+    pauseItems: $('pauseItems'),
+    chkAutoAim: $('chkAutoAim'),
+    chkReduceShake: $('chkReduceShake'),
+    chkShowHints: $('chkShowHints'),
+    chkSound: $('chkSound'),
+    btnResume: $('btnResume'),
+    btnRestart: $('btnRestart'),
+    btnQuitTitle: $('btnQuitTitle'),
+    controlsScreen: $('controlsScreen'),
+    btnControlsClose: $('btnControlsClose'),
+    endScreen: $('endScreen'),
+    endEyebrow: $('endEyebrow'),
+    endTitle: $('endTitle'),
+    endStats: $('endStats'),
+    endItems: $('endItems'),
+    btnEndAscend: $('btnEndAscend'),
+    btnEndRetry: $('btnEndRetry'),
+    btnEndTitle: $('btnEndTitle')
+  };
 
-  function updateMuteLabels() {
-    const muted = SAVE.isMuted();
-    el.btnMute.textContent = muted ? "×" : "♪";
-    el.btnPauseMute.textContent = muted ? "SOUND: OFF" : "SOUND: ON";
-  }
+  var toastTimer = 0;
+  var lastHudData = null;
+  var lastEndAscension = 0;
 
-  function renderHearts(hp, maxHp) {
-    const containers = Math.ceil(maxHp / 2);
-    let html = "";
-    for (let i = 0; i < containers; i++) {
-      const rem = hp - i * 2;
-      const fill = rem >= 2 ? "#e0314b" : rem === 1 ? "url(#halfHeart)" : "#2f2f3d";
-      html += '<span class="heart"><svg viewBox="0 0 24 22">' +
-        (rem === 1 ? '<defs><linearGradient id="halfHeart"><stop offset="50%" stop-color="#e0314b"/><stop offset="50%" stop-color="#2f2f3d"/></linearGradient></defs>' : "") +
-        '<path d="M12 20L3 11.2C.6 8.8.6 4.9 3 2.6c2.2-2.2 5.8-2.1 8 .2L12 4l1-1.2c2.2-2.3 5.8-2.4 8-.2 2.4 2.3 2.4 6.2 0 8.6L12 20z" fill="' + fill + '" stroke="#ffe3e3" stroke-width="1.3"/></svg></span>';
-    }
-    el.hearts.innerHTML = html;
-  }
-
-  function renderMinimap(map) {
-    if (!map || !el.minimap) return;
-    const ctx = el.minimap.getContext("2d");
-    const W = el.minimap.width;
-    const H = el.minimap.height;
-    ctx.clearRect(0, 0, W, H);
-
-    let minX = 99, maxX = -99, minY = 99, maxY = -99;
-    for (let i = 0; i < map.rooms.length; i++) {
-      const r = map.rooms[i];
-      if (r.gx < minX) minX = r.gx;
-      if (r.gx > maxX) maxX = r.gx;
-      if (r.gy < minY) minY = r.gy;
-      if (r.gy > maxY) maxY = r.gy;
-    }
-
-    const spanX = Math.max(1, maxX - minX + 1);
-    const spanY = Math.max(1, maxY - minY + 1);
-    const cell = Math.min(14, Math.floor((W - 14) / spanX), Math.floor((H - 14) / spanY));
-    const gap = 2;
-    const ox = (W - (spanX * (cell + gap) - gap)) * 0.5;
-    const oy = (H - (spanY * (cell + gap) - gap)) * 0.5;
-
-    for (let i = 0; i < map.rooms.length; i++) {
-      const r = map.rooms[i];
-      const rx = ox + (r.gx - minX) * (cell + gap);
-      const ry = oy + (r.gy - minY) * (cell + gap);
-
-      if (r.current) ctx.fillStyle = "#ffffff";
-      else if (r.type === "boss") ctx.fillStyle = r.visited ? "#e0314b" : "rgba(224,49,75,0.5)";
-      else if (r.type === "treasure") ctx.fillStyle = r.visited ? "#f5b942" : "rgba(245,185,66,0.5)";
-      else if (r.visited) ctx.fillStyle = "#7c849e";
-      else ctx.fillStyle = "rgba(124,132,158,0.28)";
-
-      ctx.fillRect(rx, ry, cell, cell);
-    }
-  }
-
-  function showToast(title, sub) {
-    el.toastTitle.textContent = title || "";
-    el.toastSub.textContent = sub || "";
-    el.toast.classList.remove("hidden");
-    clearTimeout(toastTimer);
+  function showToast(msg) {
+    if (!refs.toast || !msg) return;
+    refs.toast.textContent = msg;
+    refs.toast.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
-      el.toast.classList.add("hidden");
+      refs.toast.classList.add('hidden');
     }, 2400);
   }
 
-  function updateHud(snap) {
-    if (!snap) return;
-    renderHearts(snap.hp, snap.maxHp);
-    el.floor.textContent = "F" + snap.floor;
-    el.shards.textContent = snap.shards;
-    el.keys.textContent = snap.keys;
-    el.bombs.textContent = snap.bombs;
-    el.bombCount.textContent = snap.bombs;
-    el.btnBomb.disabled = snap.bombs <= 0;
-    el.aias.classList.toggle("hidden", !snap.hasRhoAias);
-
-    // NP pips & ready state
-    let pipHtml = "";
-    for (let i = 0; i < snap.activeMaxCharge; i++) {
-      pipHtml += '<span class="np-pip' + (i < snap.activeCharge ? " filled" : "") + '"></span>';
+  function renderHearts(hp, maxHp, wardHp) {
+    if (!refs.hudHearts) return;
+    var html = '';
+    var containers = Math.ceil(maxHp / 2);
+    for (var i = 0; i < containers; i++) {
+      var val = hp - i * 2;
+      if (val >= 2) html += '<span class="heart heart-full">♥</span>';
+      else if (val === 1) html += '<span class="heart heart-half">♥</span>';
+      else html += '<span class="heart heart-empty">♡</span>';
     }
-    el.npPips.innerHTML = pipHtml;
-    const ready = snap.activeCharge >= snap.activeMaxCharge;
-    el.btnNP.disabled = !ready;
-    el.btnNP.classList.toggle("ready", ready);
-
-    // Boss Bar
-    if (snap.boss) {
-      el.bossWrap.classList.remove("hidden");
-      el.bossName.textContent = snap.boss.name;
-      el.bossFill.style.width = Math.max(0, (snap.boss.hp / snap.boss.maxHp) * 100) + "%";
-    } else {
-      el.bossWrap.classList.add("hidden");
+    var wards = Math.ceil(wardHp / 2);
+    for (var w = 0; w < wards; w++) {
+      var wv = wardHp - w * 2;
+      if (wv >= 2) html += '<span class="heart heart-ward">◆</span>';
+      else html += '<span class="heart heart-ward-half">◇</span>';
     }
-
-    if (snap.minimapDirty && snap.minimap) {
-      renderMinimap(snap.minimap);
-    }
+    refs.hudHearts.innerHTML = html;
   }
 
-  function handlePause(isPaused, snap) {
-    if (ENGINE.getState() === "title") {
-      el.screenPause.classList.add("hidden");
-      el.hud.classList.add("hidden");
-      el.screenTitle.classList.remove("hidden");
-      refreshMeta();
+  function renderStatGrid(el, data) {
+    if (!el || !data) return;
+    var ascText = data.ascension > 0 ? ' (A' + data.ascension + ')' : '';
+    el.innerHTML =
+      '<div class="stat-box"><div class="stat-k">Floor</div><div class="stat-v">F' + data.floorNum + ascText + '</div></div>' +
+      '<div class="stat-box"><div class="stat-k">Rooms Cleared</div><div class="stat-v">' + data.roomsCleared + '</div></div>' +
+      '<div class="stat-box"><div class="stat-k">Damage</div><div class="stat-v">' + Number(data.damage || 0).toFixed(1) + '</div></div>' +
+      '<div class="stat-box"><div class="stat-k">Fire Rate</div><div class="stat-v">' + Number(data.fireRate || 0).toFixed(2) + '/s</div></div>';
+  }
+
+  function renderEndStats(el, summary) {
+    if (!el) return;
+    el.innerHTML =
+      '<div class="stat-box"><div class="stat-k">Floor Reached</div><div class="stat-v">F' + summary.floorNum + '</div></div>' +
+      '<div class="stat-box"><div class="stat-k">Rooms Cleared</div><div class="stat-v">' + summary.roomsCleared + '</div></div>' +
+      '<div class="stat-box"><div class="stat-k">Score</div><div class="stat-v">' + summary.score + '</div></div>' +
+      '<div class="stat-box"><div class="stat-k">Relics</div><div class="stat-v">' + summary.items.length + '</div></div>';
+  }
+
+  function renderItemChips(el, itemIds) {
+    if (!el) return;
+    if (!itemIds || !itemIds.length) {
+      el.innerHTML = '<span class="item-chip">None traced yet</span>';
       return;
     }
-    el.screenPause.classList.toggle("hidden", !isPaused);
-    if (isPaused && snap) {
-      el.pauseFloor.textContent = snap.floor;
-      el.pauseDmg.textContent = snap.damage;
-      el.pauseRate.textContent = snap.fireRate;
-      el.pauseKills.textContent = snap.kills;
-      el.pauseItems.textContent = snap.items.length ? snap.items.join(" • ") : "None yet";
-    }
-  }
-
-  function handleGameOver(summary) {
-    el.hud.classList.add("hidden");
-    el.goFloor.textContent = summary.floor;
-    el.goScore.textContent = summary.score;
-    el.goKills.textContent = summary.kills;
-    el.goShards.textContent = summary.shards;
-    el.screenGameOver.classList.remove("hidden");
-    refreshMeta();
-  }
-
-  let engineReady = false;
-
-  function initEngineSafe() {
-    if (engineReady || !ENGINE || !el.canvas) return;
-    engineReady = true;
-    ENGINE.init(el.canvas, {
-      onHudUpdate: updateHud,
-      onToast: showToast,
-      onPauseChange: handlePause,
-      onGameOver: handleGameOver
+    var counts = {};
+    itemIds.forEach(function (id) {
+      counts[id] = (counts[id] || 0) + 1;
     });
+    el.innerHTML = Object.keys(counts).map(function (id) {
+      var def = D.ITEMS[id];
+      var name = def ? def.name : id;
+      var suffix = counts[id] > 1 ? ' ×' + counts[id] : '';
+      return '<span class="item-chip">' + name + suffix + '</span>';
+    }).join('');
   }
 
-  function beginRun() {
-    try {
-      AUDIO.unlock();
-      AUDIO.play("ui");
-    } catch (e) {}
-    try {
-      initEngineSafe();
-      el.screenTitle.classList.add("hidden");
-      el.screenPause.classList.add("hidden");
-      el.screenGameOver.classList.add("hidden");
-      el.hud.classList.remove("hidden");
-      ENGINE.startNewRun();
-    } catch (err) {
-      el.screenTitle.classList.remove("hidden");
-      el.hud.classList.add("hidden");
-      const sub = el.screenTitle.querySelector(".subtitle");
-      if (sub) sub.textContent = "Error: " + (err && err.message ? err.message : String(err));
+  function syncSettingsUi() {
+    var m = Save.meta;
+    if (refs.btnMute) refs.btnMute.textContent = m.muted ? '🔇' : '🔊';
+    if (refs.btnTitleMute) refs.btnTitleMute.textContent = 'SFX: ' + (m.muted ? 'OFF' : 'ON');
+    if (refs.chkSound) refs.chkSound.checked = !m.muted;
+    if (refs.chkAutoAim) refs.chkAutoAim.checked = !!m.autoAim;
+    if (refs.chkReduceShake) refs.chkReduceShake.checked = !!m.reduceShake;
+    if (refs.chkShowHints) refs.chkShowHints.checked = !!m.showHints;
+    if (refs.touchLayer) refs.touchLayer.classList.toggle('hide-hints', !m.showHints);
+  }
+
+  function refreshTitleScreen() {
+    var saved = Save.loadRun();
+    if (refs.btnContinue) {
+      if (saved) {
+        refs.btnContinue.classList.remove('hidden');
+        refs.btnContinue.textContent = 'RESUME RUN (F' + saved.floorNum + ')';
+      } else {
+        refs.btnContinue.classList.add('hidden');
+      }
     }
+    if (refs.bestRunMeta) {
+      refs.bestRunMeta.textContent =
+        'Best: Floor ' + Save.meta.bestFloor + ' · ' + Save.meta.bestRooms + ' Cleared · ' + Save.meta.bestScore + ' pts';
+    }
+    syncSettingsUi();
+  }
+
+  function enterPlayView() {
+    refs.titleScreen.classList.add('hidden');
+    refs.endScreen.classList.add('hidden');
+    refs.pauseScreen.classList.add('hidden');
+    refs.controlsScreen.classList.add('hidden');
+    refs.hud.classList.remove('hidden');
+    refs.touchLayer.classList.remove('hidden');
+  }
+
+  function returnToTitle() {
+    Engine.stopToTitle();
+    refs.hud.classList.add('hidden');
+    refs.touchLayer.classList.add('hidden');
+    refs.bossBarWrap.classList.add('hidden');
+    refs.pauseScreen.classList.add('hidden');
+    refs.endScreen.classList.add('hidden');
+    refs.titleScreen.classList.remove('hidden');
+    refreshTitleScreen();
+  }
+
+  function onHudUpdate(data) {
+    lastHudData = data;
+    renderHearts(data.hp, data.maxHp, data.wardHp);
+    if (refs.hudQp) refs.hudQp.textContent = data.qp;
+    if (refs.hudNp) refs.hudNp.textContent = data.npCharges + '/' + data.npMaxCharges;
+    if (refs.hudFloor) {
+      refs.hudFloor.textContent = data.ascension > 0 ? 'F' + data.floorNum + ' A' + data.ascension : 'F' + data.floorNum;
+    }
+    syncSettingsUi();
+  }
+
+  function onPauseChange(isPaused) {
+    if (isPaused) {
+      if (lastHudData) {
+        renderStatGrid(refs.pauseStats, lastHudData);
+        renderItemChips(refs.pauseItems, lastHudData.items);
+      }
+      syncSettingsUi();
+      refs.pauseScreen.classList.remove('hidden');
+    } else {
+      refs.pauseScreen.classList.add('hidden');
+    }
+  }
+
+  function onRunEnd(summary) {
+    refs.touchLayer.classList.add('hidden');
+    refs.bossBarWrap.classList.add('hidden');
+    refs.hud.classList.add('hidden');
+    lastEndAscension = summary.ascension || 0;
+
+    if (summary.victory) {
+      refs.endEyebrow.textContent = 'GRAIL SANCTUM CONQUERED';
+      refs.endTitle.textContent = 'VICTORY';
+      refs.btnEndAscend.classList.remove('hidden');
+      refs.btnEndAscend.textContent = 'ASCENSION ' + (lastEndAscension + 1) + ' RUN';
+    } else {
+      refs.endEyebrow.textContent = 'PROJECTION SHATTERED';
+      refs.endTitle.textContent = 'DEFEAT';
+      refs.btnEndAscend.classList.add('hidden');
+    }
+    renderEndStats(refs.endStats, summary);
+    renderItemChips(refs.endItems, summary.items);
+    refs.endScreen.classList.remove('hidden');
   }
 
   function toggleMute() {
-    SAVE.setMuted(!SAVE.isMuted());
-    updateMuteLabels();
-    AUDIO.unlock();
-    AUDIO.play("ui");
+    Save.meta.muted = !Save.meta.muted;
+    Save.saveMeta();
+    if (!Save.meta.muted) Save.unlockAudio();
+    syncSettingsUi();
   }
 
-  function bindEvents() {
-    el.btnPlay.addEventListener("click", beginRun);
-    el.btnRetry.addEventListener("click", beginRun);
-    el.btnRestart.addEventListener("click", beginRun);
-
-    el.btnTitle.addEventListener("click", function () {
-      el.screenGameOver.classList.add("hidden");
-      ENGINE.returnToTitle();
+  function bindUi() {
+    refs.btnPlay.addEventListener('click', function () {
+      Save.unlockAudio();
+      Save.SFX.click();
+      Save.clearRun();
+      enterPlayView();
+      Engine.startNewRun(0, null);
     });
 
-    el.btnPause.addEventListener("click", function () { ENGINE.togglePause(true); });
-    el.btnResume.addEventListener("click", function () { ENGINE.togglePause(false); });
-    el.btnMute.addEventListener("click", toggleMute);
-    el.btnPauseMute.addEventListener("click", toggleMute);
-    el.btnNP.addEventListener("click", function () { ENGINE.triggerNP(); });
-    el.btnBomb.addEventListener("click", function () { ENGINE.placeBomb(); });
+    refs.btnContinue.addEventListener('click', function () {
+      Save.unlockAudio();
+      Save.SFX.click();
+      var saved = Save.loadRun();
+      if (saved) {
+        enterPlayView();
+        Engine.resumeSavedRun(saved);
+      }
+    });
+
+    refs.btnTitleMute.addEventListener('click', function () {
+      toggleMute();
+      Save.SFX.click();
+    });
+
+    refs.btnMute.addEventListener('click', function () {
+      toggleMute();
+      Save.SFX.click();
+    });
+
+    refs.btnTitleControls.addEventListener('click', function () {
+      Save.unlockAudio();
+      Save.SFX.click();
+      refs.controlsScreen.classList.remove('hidden');
+    });
+
+    refs.btnControlsClose.addEventListener('click', function () {
+      Save.SFX.click();
+      refs.controlsScreen.classList.add('hidden');
+    });
+
+    refs.btnPause.addEventListener('click', function () {
+      Save.SFX.click();
+      Engine.setPaused(!Engine.isPaused());
+    });
+
+    refs.btnResume.addEventListener('click', function () {
+      Save.SFX.click();
+      Engine.setPaused(false);
+    });
+
+    refs.btnRestart.addEventListener('click', function () {
+      Save.SFX.click();
+      Save.clearRun();
+      enterPlayView();
+      Engine.startNewRun(0, null);
+    });
+
+    refs.btnQuitTitle.addEventListener('click', function () {
+      Save.SFX.click();
+      returnToTitle();
+    });
+
+    refs.btnEndAscend.addEventListener('click', function () {
+      Save.unlockAudio();
+      Save.SFX.click();
+      enterPlayView();
+      Engine.startNewRun(lastEndAscension + 1, null);
+    });
+
+    refs.btnEndRetry.addEventListener('click', function () {
+      Save.unlockAudio();
+      Save.SFX.click();
+      enterPlayView();
+      Engine.startNewRun(0, null);
+    });
+
+    refs.btnEndTitle.addEventListener('click', function () {
+      Save.SFX.click();
+      returnToTitle();
+    });
+
+    refs.chkAutoAim.addEventListener('change', function () {
+      Save.meta.autoAim = refs.chkAutoAim.checked;
+      Save.saveMeta();
+    });
+    refs.chkReduceShake.addEventListener('change', function () {
+      Save.meta.reduceShake = refs.chkReduceShake.checked;
+      Save.saveMeta();
+    });
+    refs.chkShowHints.addEventListener('change', function () {
+      Save.meta.showHints = refs.chkShowHints.checked;
+      Save.saveMeta();
+      syncSettingsUi();
+    });
+    refs.chkSound.addEventListener('change', function () {
+      Save.meta.muted = !refs.chkSound.checked;
+      Save.saveMeta();
+      if (!Save.meta.muted) Save.unlockAudio();
+      syncSettingsUi();
+    });
   }
 
   function boot() {
-    cacheDom();
-    SAVE.load();
-    AUDIO.setMuted(SAVE.isMuted());
-    refreshMeta();
-    bindEvents();
-    initEngineSafe();
-
-    if (ART && typeof ART.loadAll === "function") {
-      ART.loadAll().catch(function () {});
-    }
+    Engine.init(refs, {
+      onHudUpdate: onHudUpdate,
+      onToast: showToast,
+      onRunEnd: onRunEnd,
+      onPauseChange: onPauseChange
+    });
+    bindUi();
+    refreshTitleScreen();
   }
 
-  window.addEventListener("error", function (ev) {
-    const sub = document.querySelector("#screen-title .subtitle");
-    if (sub && ev && ev.message) {
-      sub.textContent = "Error: " + ev.message;
-    }
-  });
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
   } else {
     boot();
   }
-})();
+})(window);
