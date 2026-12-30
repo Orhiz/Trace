@@ -90,6 +90,15 @@
     return n - Math.floor(n);
   }
 
+  function adjustHex(hex, amt) {
+    var clean = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+    var num = parseInt(clean, 16);
+    var r = Math.max(0, Math.min(255, ((num >> 16) & 255) + amt));
+    var g = Math.max(0, Math.min(255, ((num >> 8) & 255) + amt));
+    var b = Math.max(0, Math.min(255, (num & 255) + amt));
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+
   function getRoomBackdrop(floorTheme) {
     var key = 'f' + floorTheme.index;
     if (backdropCache[key]) return backdropCache[key];
@@ -98,30 +107,83 @@
     c.width = ROOM.W;
     c.height = ROOM.H;
     var ctx = c.getContext('2d');
-
-    // Outer thick stone wall shell
-    ctx.fillStyle = floorTheme.wallOuter;
-    ctx.fillRect(0, 0, ROOM.W, ROOM.H);
-
-    // Subtle stone blocks along outer wall perimeter
-    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
-    ctx.lineWidth = 2;
-    for (var bx = 0; bx < ROOM.W; bx += 64) {
-      ctx.strokeRect(bx + 1, 1, 62, ROOM.WALL - 10);
-      ctx.strokeRect(bx + 1, ROOM.H - ROOM.WALL + 9, 62, ROOM.WALL - 10);
-    }
-    for (var by = ROOM.WALL; by < ROOM.H - ROOM.WALL; by += 56) {
-      ctx.strokeRect(1, by + 1, ROOM.WALL - 10, 54);
-      ctx.strokeRect(ROOM.W - ROOM.WALL + 9, by + 1, ROOM.WALL - 10, 54);
-    }
-
-    // Inner stone trim border
-    ctx.fillStyle = floorTheme.wallTrim;
-    ctx.fillRect(ROOM.WALL - 10, ROOM.WALL - 10, ROOM.W - (ROOM.WALL - 10) * 2, ROOM.H - (ROOM.WALL - 10) * 2);
-
-    // Floor base tiles (checker + cracks)
     var innerW = ROOM.W - ROOM.WALL * 2;
     var innerH = ROOM.H - ROOM.WALL * 2;
+    var seed = floorTheme.index * 17;
+
+    // Outer thick stone wall shell
+    ctx.fillStyle = adjustHex(floorTheme.wallOuter, -6);
+    ctx.fillRect(0, 0, ROOM.W, ROOM.H);
+
+    // Staggered ashlar stone courses on outer walls
+    function drawBrick(x, y, w, h, s) {
+      var j = Math.round((s - 0.5) * 14);
+      ctx.fillStyle = adjustHex(floorTheme.wallOuter, j + 4);
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = 'rgba(255,245,225,0.06)';
+      ctx.fillRect(x + 1, y + 1, w - 2, 3);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(x + 1, y + h - 3, w - 2, 3);
+      ctx.strokeStyle = 'rgba(0,0,0,0.52)';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      if (s > 0.78) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.25, y + 2);
+        ctx.lineTo(x + w * 0.42, y + h * 0.55);
+        ctx.lineTo(x + w * 0.65, y + h - 3);
+        ctx.stroke();
+      }
+    }
+
+    var rowH = 24;
+    for (var wy = 0; wy < ROOM.WALL - 14; wy += rowH) {
+      var stagger = ((wy / rowH) % 2) * 32;
+      for (var bx = -stagger; bx < ROOM.W; bx += 64) {
+        drawBrick(bx, wy, 64, Math.min(rowH, ROOM.WALL - 14 - wy), hash2(bx, wy, seed + 1));
+      }
+    }
+    for (var by = ROOM.H - ROOM.WALL + 14; by < ROOM.H; by += rowH) {
+      var bStag = (Math.floor(by / rowH) % 2) * 32;
+      for (var bbx = -bStag; bbx < ROOM.W; bbx += 64) {
+        drawBrick(bbx, by, 64, Math.min(rowH, ROOM.H - by), hash2(bbx, by, seed + 2));
+      }
+    }
+    for (var sy = ROOM.WALL - 14; sy < ROOM.H - ROOM.WALL + 14; sy += 34) {
+      drawBrick(0, sy, ROOM.WALL - 14, 34, hash2(0, sy, seed + 3));
+      drawBrick(ROOM.W - ROOM.WALL + 14, sy, ROOM.WALL - 14, 34, hash2(1, sy, seed + 4));
+    }
+
+    // Stepped 2.5D inner wall parapet / cornice lip
+    ctx.fillStyle = adjustHex(floorTheme.wallTrim, -26);
+    ctx.fillRect(ROOM.WALL - 16, ROOM.WALL - 16, innerW + 32, innerH + 32);
+    ctx.fillStyle = adjustHex(floorTheme.wallTrim, 6);
+    ctx.fillRect(ROOM.WALL - 14, ROOM.WALL - 14, innerW + 28, innerH + 28);
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ROOM.WALL - 14, ROOM.WALL - 14, innerW + 28, innerH + 28);
+
+    // Elevated upper stone wall inner face
+    var lipTop = ctx.createLinearGradient(0, ROOM.WALL - 14, 0, ROOM.WALL);
+    lipTop.addColorStop(0, adjustHex(floorTheme.wallTrim, 14));
+    lipTop.addColorStop(1, adjustHex(floorTheme.wallOuter, -8));
+    ctx.fillStyle = lipTop;
+    ctx.fillRect(ROOM.WALL - 14, ROOM.WALL - 14, innerW + 28, 14);
+    ctx.strokeStyle = 'rgba(255,235,205,0.12)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(ROOM.WALL - 12, ROOM.WALL - 12);
+    ctx.lineTo(ROOM.W - ROOM.WALL + 12, ROOM.WALL - 12);
+    ctx.stroke();
+
+    // Clipped inner floor stonework
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ROOM.WALL, ROOM.WALL, innerW, innerH);
+    ctx.clip();
+
     var ts = ROOM.TILE;
     var cols = Math.ceil(innerW / ts);
     var rows = Math.ceil(innerH / ts);
@@ -130,89 +192,194 @@
       for (var col = 0; col < cols; col++) {
         var tx = ROOM.WALL + col * ts;
         var ty = ROOM.WALL + r * ts;
+        var h = hash2(col, r, seed);
+        var h2 = hash2(col + 13, r + 7, seed + 5);
         var alt = (r + col) % 2 === 0;
-        ctx.fillStyle = alt ? floorTheme.floorA : floorTheme.floorB;
+        var baseHex = alt ? floorTheme.floorA : floorTheme.floorB;
+        var tone = Math.round((h - 0.5) * 10);
+
+        ctx.fillStyle = adjustHex(baseHex, tone);
         ctx.fillRect(tx, ty, ts, ts);
 
-        // Tile bevel lines
-        ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-        ctx.lineWidth = 1.5;
+        // Subtle weathered speckle grain (baked once = 0 runtime cost)
+        for (var g = 0; g < 6; g++) {
+          var gx = tx + hash2(col * 7 + g, r, seed) * (ts - 6) + 3;
+          var gy = ty + hash2(col, r * 11 + g, seed + 2) * (ts - 6) + 3;
+          ctx.fillStyle = g % 2 === 0 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.08)';
+          ctx.fillRect(gx, gy, 2 + (g % 2), 2);
+        }
+
+        // Chamfered stone slab bevel & mortar groove
+        ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+        ctx.lineWidth = 1.6;
         ctx.strokeRect(tx + 0.5, ty + 0.5, ts - 1, ts - 1);
+        ctx.fillStyle = 'rgba(255,248,232,0.042)';
+        ctx.fillRect(tx + 2, ty + 2, ts - 4, 2.5);
+        ctx.fillRect(tx + 2, ty + 2, 2.5, ts - 4);
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.fillRect(tx + 2, ty + ts - 4, ts - 4, 2.5);
 
-        ctx.fillStyle = 'rgba(255,255,255,0.025)';
-        ctx.fillRect(tx + 2, ty + 2, ts - 4, 3);
-
-        // Sparse stone crack / moss fleck
-        var h = hash2(col, r, floorTheme.index);
-        if (h > 0.72) {
-          ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-          ctx.lineWidth = 1.2;
+        // Branching weathered cracks
+        if (h > 0.68) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
-          ctx.moveTo(tx + ts * 0.25, ty + ts * (0.2 + (h - 0.7) * 1.1));
-          ctx.lineTo(tx + ts * 0.52, ty + ts * 0.48);
-          ctx.lineTo(tx + ts * 0.76, ty + ts * (0.66 - (h - 0.7) * 0.6));
+          ctx.moveTo(tx + ts * 0.2, ty + ts * (0.18 + (h - 0.68) * 1.1));
+          ctx.lineTo(tx + ts * 0.48, ty + ts * 0.46);
+          ctx.lineTo(tx + ts * 0.78, ty + ts * (0.64 - (h - 0.68) * 0.5));
+          ctx.moveTo(tx + ts * 0.48, ty + ts * 0.46);
+          ctx.lineTo(tx + ts * 0.58, ty + ts * 0.78);
           ctx.stroke();
-        } else if (h < 0.14) {
-          ctx.fillStyle = floorTheme.index === 2 ? 'rgba(92,168,108,0.16)' : 'rgba(255,255,255,0.03)';
+          ctx.strokeStyle = floorTheme.index === 3 ? 'rgba(255,68,94,0.22)' : 'rgba(255,255,255,0.045)';
+          ctx.lineWidth = 0.8;
           ctx.beginPath();
-          ctx.arc(tx + ts * 0.35, ty + ts * 0.6, 5 + h * 18, 0, Math.PI * 2);
+          ctx.moveTo(tx + ts * 0.2 + 1, ty + ts * (0.18 + (h - 0.68) * 1.1) + 1);
+          ctx.lineTo(tx + ts * 0.48 + 1, ty + ts * 0.46 + 1);
+          ctx.stroke();
+        }
+
+        // Biome floor storytelling
+        if (floorTheme.index === 2 && h2 < 0.34) {
+          ctx.fillStyle = 'rgba(74, 152, 94, 0.20)';
+          ctx.beginPath();
+          ctx.arc(tx + 6, ty + 6, 6 + h2 * 16, 0, Math.PI * 2);
+          ctx.arc(tx + ts - 8, ty + ts - 8, 4 + h2 * 12, 0, Math.PI * 2);
           ctx.fill();
+        } else if (floorTheme.index === 1 && h2 < 0.16) {
+          ctx.fillStyle = 'rgba(235, 200, 150, 0.08)';
+          ctx.beginPath();
+          ctx.ellipse(tx + ts * h, ty + ts * (1 - h2), 3, 1.5, h * 3, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (floorTheme.index === 3 && h2 > 0.76) {
+          ctx.strokeStyle = 'rgba(218, 46, 76, 0.24)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(tx + 4, ty + ts * h);
+          ctx.lineTo(tx + ts * 0.55, ty + ts * 0.52);
+          ctx.lineTo(tx + ts - 4, ty + ts * h2);
+          ctx.stroke();
         }
       }
     }
 
-    // Center temple magic circle motif (subtle, never fights bullets for contrast)
+    // Biome border runner / roots
+    if (floorTheme.index === 1) {
+      ctx.strokeStyle = 'rgba(214, 164, 91, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ROOM.WALL + 14, ROOM.WALL + 14, innerW - 28, innerH - 28);
+      ctx.strokeRect(ROOM.WALL + 20, ROOM.WALL + 20, innerW - 40, innerH - 40);
+    } else if (floorTheme.index === 2) {
+      ctx.strokeStyle = 'rgba(18, 30, 20, 0.45)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(ROOM.WALL, ROOM.WALL + 52); ctx.quadraticCurveTo(ROOM.WALL + 36, ROOM.WALL + 64, ROOM.WALL + 72, ROOM.WALL + 22);
+      ctx.moveTo(ROOM.W - ROOM.WALL, ROOM.H - ROOM.WALL - 58); ctx.quadraticCurveTo(ROOM.W - ROOM.WALL - 40, ROOM.H - ROOM.WALL - 62, ROOM.W - ROOM.WALL - 78, ROOM.H - ROOM.WALL - 18);
+      ctx.stroke();
+    }
+
+    // Center temple magic circle motif
     var cx = ROOM.W * 0.5;
     var cy = ROOM.H * 0.5;
     ctx.save();
-    ctx.globalAlpha = 0.12;
+    ctx.globalAlpha = 0.15;
     ctx.strokeStyle = floorTheme.accent;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 108, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 86, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(cx, cy, 118, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(cx, cy, 108, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, 86, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, 48, 0, Math.PI * 2); ctx.stroke();
     for (var i = 0; i < 6; i++) {
       var a = (i * Math.PI) / 3;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * 86, cy + Math.sin(a) * 86);
-      ctx.lineTo(cx + Math.cos(a + Math.PI * 2 / 3) * 86, cy + Math.sin(a + Math.PI * 2 / 3) * 86);
+      ctx.lineTo(cx + Math.cos(a + (Math.PI * 2) / 3) * 86, cy + Math.sin(a + (Math.PI * 2) / 3) * 86);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * 108, cy + Math.sin(a) * 108, 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (var d = 0; d < 24; d++) {
+      var da = (d * Math.PI * 2) / 24;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(da) * 110, cy + Math.sin(da) * 110);
+      ctx.lineTo(cx + Math.cos(da) * 117, cy + Math.sin(da) * 117);
       ctx.stroke();
     }
     ctx.restore();
 
-    // Inner ambient edge shadow band (no shadowBlur!)
-    var gradTop = ctx.createLinearGradient(0, ROOM.WALL, 0, ROOM.WALL + 26);
-    gradTop.addColorStop(0, 'rgba(0,0,0,0.45)');
+    // Diagonal warm key / cool fill lighting wash
+    var keyWash = ctx.createLinearGradient(ROOM.WALL, ROOM.WALL, ROOM.W - ROOM.WALL, ROOM.H - ROOM.WALL);
+    keyWash.addColorStop(0, 'rgba(255, 224, 178, 0.065)');
+    keyWash.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+    keyWash.addColorStop(1, 'rgba(10, 6, 22, 0.22)');
+    ctx.fillStyle = keyWash;
+    ctx.fillRect(ROOM.WALL, ROOM.WALL, innerW, innerH);
+
+    // Four-wall inner ambient occlusion gradients (zero shadowBlur)
+    var gradTop = ctx.createLinearGradient(0, ROOM.WALL, 0, ROOM.WALL + 34);
+    gradTop.addColorStop(0, 'rgba(0,0,0,0.56)');
     gradTop.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gradTop;
-    ctx.fillRect(ROOM.WALL, ROOM.WALL, innerW, 26);
+    ctx.fillRect(ROOM.WALL, ROOM.WALL, innerW, 34);
 
-    var gradBot = ctx.createLinearGradient(0, ROOM.H - ROOM.WALL, 0, ROOM.H - ROOM.WALL - 22);
-    gradBot.addColorStop(0, 'rgba(0,0,0,0.34)');
+    var gradBot = ctx.createLinearGradient(0, ROOM.H - ROOM.WALL, 0, ROOM.H - ROOM.WALL - 26);
+    gradBot.addColorStop(0, 'rgba(0,0,0,0.42)');
     gradBot.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gradBot;
-    ctx.fillRect(ROOM.WALL, ROOM.H - ROOM.WALL - 22, innerW, 22);
+    ctx.fillRect(ROOM.WALL, ROOM.H - ROOM.WALL - 26, innerW, 26);
 
-    // Subtle corner brazier mounts
+    var gradLeft = ctx.createLinearGradient(ROOM.WALL, 0, ROOM.WALL + 26, 0);
+    gradLeft.addColorStop(0, 'rgba(0,0,0,0.38)');
+    gradLeft.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradLeft;
+    ctx.fillRect(ROOM.WALL, ROOM.WALL, 26, innerH);
+
+    var gradRight = ctx.createLinearGradient(ROOM.W - ROOM.WALL, 0, ROOM.W - ROOM.WALL - 26, 0);
+    gradRight.addColorStop(0, 'rgba(0,0,0,0.38)');
+    gradRight.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradRight;
+    ctx.fillRect(ROOM.W - ROOM.WALL - 26, ROOM.WALL, 26, innerH);
+
+    // Heavy octagonal corner brazier pedestals (flames animate in Pass 2)
     var corners = [
-      [ROOM.WALL + 22, ROOM.WALL + 22],
-      [ROOM.W - ROOM.WALL - 22, ROOM.WALL + 22],
-      [ROOM.WALL + 22, ROOM.H - ROOM.WALL - 22],
-      [ROOM.W - ROOM.WALL - 22, ROOM.H - ROOM.WALL - 22]
+      [ROOM.WALL + 24, ROOM.WALL + 24],
+      [ROOM.W - ROOM.WALL - 24, ROOM.WALL + 24],
+      [ROOM.WALL + 24, ROOM.H - ROOM.WALL - 24],
+      [ROOM.W - ROOM.WALL - 24, ROOM.H - ROOM.WALL - 24]
     ];
     corners.forEach(function (pt) {
-      ctx.fillStyle = '#1b151e';
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
       ctx.beginPath();
-      ctx.arc(pt[0], pt[1], 11, 0, Math.PI * 2);
+      ctx.ellipse(pt[0] + 2, pt[1] + 5, 16, 13, 0, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.fillStyle = '#241c27';
       ctx.strokeStyle = floorTheme.accent;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (var k = 0; k < 8; k++) {
+        var ka = (k * Math.PI) / 4 + Math.PI / 8;
+        var kx = pt[0] + Math.cos(ka) * 14;
+        var ky = pt[1] + Math.sin(ka) * 14;
+        if (k === 0) ctx.moveTo(kx, ky);
+        else ctx.lineTo(kx, ky);
+      }
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = '#120d14';
+      ctx.beginPath();
+      ctx.arc(pt[0], pt[1], 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#382018';
+      ctx.beginPath();
+      ctx.arc(pt[0], pt[1], 5, 0, Math.PI * 2);
+      ctx.fill();
     });
 
+    ctx.restore();
     backdropCache[key] = c;
     return c;
   }
