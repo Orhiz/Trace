@@ -524,134 +524,246 @@
     else if (dir === 'W') { x = ROOM.WALL - depth; y = cy - dw * 0.5; w = depth; h = dw; }
     else { x = ROOM.W - ROOM.WALL; y = cy - dw * 0.5; w = depth; h = dw; }
 
-    var frameColor = '#8f7d94';
-    var badgeColor = '#d6c6b8';
-    if (targetType === 'treasure') { frameColor = '#e6b85c'; badgeColor = '#ffe08a'; }
-    else if (targetType === 'shop') { frameColor = '#4dc1cf'; badgeColor = '#8cf2ff'; }
-    else if (targetType === 'boss') { frameColor = '#d93648'; badgeColor = '#ff707e'; }
+    var frameColor = '#7d6e84';
+    var badgeColor = '#dfd2c4';
+    var glowHex = '#c8b4d8';
+    if (targetType === 'treasure') { frameColor = '#cf9e42'; badgeColor = '#ffe694'; glowHex = '#ffd25e'; }
+    else if (targetType === 'shop') { frameColor = '#3da3b0'; badgeColor = '#9af6ff'; glowHex = '#4ee0f0'; }
+    else if (targetType === 'boss') { frameColor = '#b82838'; badgeColor = '#ff7080'; glowHex = '#ff384e'; }
 
-    // Door frame recess
+    // Carved doorway lintel & side pillars
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(x - 10, y - 9, w + 20, h + 18);
+
+    ctx.fillStyle = adjustHex(frameColor, -26);
+    ctx.fillRect(x - 8, y - 8, w + 16, h + 16);
     ctx.fillStyle = frameColor;
     ctx.fillRect(x - 6, y - 6, w + 12, h + 12);
+    ctx.fillStyle = 'rgba(255,245,225,0.22)';
+    ctx.fillRect(x - 6, y - 6, w + 12, 3);
+    ctx.strokeStyle = '#140e18';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - 6, y - 6, w + 12, h + 12);
+
+    // Corner brass/iron rivets
+    ctx.fillStyle = badgeColor;
+    var rivs = [[x - 3, y - 3], [x + w + 3, y - 3], [x - 3, y + h + 3], [x + w + 3, y + h + 3]];
+    for (var rv = 0; rv < 4; rv++) {
+      ctx.beginPath(); ctx.arc(rivs[rv][0], rivs[rv][1], 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+
+    var mx = x + w * 0.5;
+    var my = y + h * 0.5;
 
     if (open) {
-      ctx.fillStyle = '#09060d';
+      // Recessed dark passage tunnel
+      ctx.fillStyle = '#07040a';
       ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      if (dir === 'N' || dir === 'S') {
+        ctx.fillRect(x + 8, y, 4, h);
+        ctx.fillRect(x + w - 12, y, 4, h);
+      } else {
+        ctx.fillRect(x, y + 8, w, 4);
+        ctx.fillRect(x, y + h - 12, w, 4);
+      }
 
-      // Subtle beacon glow strip pointing inward
-      var pulse = 0.35 + Math.sin(time * 4.5) * 0.14;
-      ctx.fillStyle = badgeColor;
+      // Soft radial glow spilling onto threshold
+      var gSp = getGlowSprite(glowHex, 128);
+      var pulse = 0.28 + Math.sin(time * 4.2) * 0.1;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = pulse;
-      if (dir === 'N') ctx.fillRect(x + 12, y + h - 6, w - 24, 6);
-      else if (dir === 'S') ctx.fillRect(x + 12, y, w - 24, 6);
-      else if (dir === 'W') ctx.fillRect(x + w - 6, y + 12, 6, h - 24);
-      else ctx.fillRect(x, y + 12, 6, h - 24);
+      var gx = mx;
+      var gy = my;
+      if (dir === 'N') gy = y + h + 10;
+      else if (dir === 'S') gy = y - 10;
+      else if (dir === 'W') gx = x + w + 10;
+      else gx = x - 10;
+      ctx.drawImage(gSp, gx - 58, gy - 58, 116, 116);
+      ctx.restore();
+
+      // Crisp animated threshold pulse bar
+      ctx.fillStyle = badgeColor;
+      ctx.globalAlpha = 0.55 + Math.sin(time * 5.0) * 0.2;
+      if (dir === 'N') ctx.fillRect(x + 14, y + h - 5, w - 28, 4);
+      else if (dir === 'S') ctx.fillRect(x + 14, y + 1, w - 28, 4);
+      else if (dir === 'W') ctx.fillRect(x + w - 5, y + 14, 4, h - 28);
+      else ctx.fillRect(x + 1, y + 14, 4, h - 28);
       ctx.globalAlpha = 1;
     } else {
-      // Locked iron bars
-      ctx.fillStyle = '#1b1420';
+      // Locked iron portcullis bars + center crossbar
+      ctx.fillStyle = '#150f19';
       ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = '#5c4b62';
-      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#6c5a74';
+      ctx.lineWidth = 4.5;
       ctx.beginPath();
       if (dir === 'N' || dir === 'S') {
         for (var i = 1; i <= 4; i++) {
           var lx = x + (w * i) / 5;
-          ctx.moveTo(lx, y);
-          ctx.lineTo(lx, y + h);
+          ctx.moveTo(lx, y); ctx.lineTo(lx, y + h);
         }
+        ctx.moveTo(x, y + h * 0.5); ctx.lineTo(x + w, y + h * 0.5);
       } else {
         for (var j = 1; j <= 4; j++) {
           var ly = y + (h * j) / 5;
-          ctx.moveTo(x, ly);
-          ctx.lineTo(x + w, ly);
+          ctx.moveTo(x, ly); ctx.lineTo(x + w, ly);
         }
+        ctx.moveTo(x + w * 0.5, y); ctx.lineTo(x + w * 0.5, y + h);
       }
       ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Center lock seal
+      ctx.fillStyle = '#2d2232';
+      ctx.strokeStyle = frameColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(mx, my, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
 
-    // Room emblem above/on frame
+    // Shape-distinct room emblem
+    ctx.save();
+    ctx.translate(mx, my);
     ctx.fillStyle = badgeColor;
-    var mx = x + w * 0.5;
-    var my = y + h * 0.5;
+    ctx.strokeStyle = '#1a0f18';
+    ctx.lineWidth = 1.6;
     if (targetType === 'treasure') {
-      // Gold diamond
       ctx.beginPath();
-      ctx.moveTo(mx, my - 9); ctx.lineTo(mx + 9, my);
-      ctx.lineTo(mx, my + 9); ctx.lineTo(mx - 9, my);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(0, -10); ctx.lineTo(10, 0); ctx.lineTo(0, 10); ctx.lineTo(-10, 0);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff8dc';
+      ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(4, 0); ctx.lineTo(0, 5); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill();
     } else if (targetType === 'shop') {
-      // Cyan chalice/coin ring
-      ctx.beginPath();
-      ctx.arc(mx, my, 8, 0, Math.PI * 2);
-      ctx.strokeStyle = badgeColor;
-      ctx.lineWidth = 3;
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 8.5, 0, Math.PI * 2); ctx.strokeStyle = badgeColor; ctx.lineWidth = 3; ctx.stroke();
+      ctx.fillStyle = badgeColor;
+      ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(4, 0); ctx.lineTo(0, 5); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill();
     } else if (targetType === 'boss') {
-      // Red skull silhouette
+      // Spiked skull emblem
       ctx.beginPath();
-      ctx.arc(mx, my - 2, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillRect(mx - 5, my + 3, 10, 6);
-      ctx.fillStyle = '#15080b';
-      ctx.fillRect(mx - 4, my - 4, 3, 3);
-      ctx.fillRect(mx + 1, my - 4, 3, 3);
+      ctx.moveTo(-10, -8); ctx.lineTo(-5, -3); ctx.lineTo(0, -10); ctx.lineTo(5, -3); ctx.lineTo(10, -8);
+      ctx.lineTo(8, 3); ctx.lineTo(5, 9); ctx.lineTo(-5, 9); ctx.lineTo(-8, 3);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#1c0509';
+      ctx.fillRect(-4.5, -2, 3, 3.2);
+      ctx.fillRect(1.5, -2, 3, 3.2);
     }
+    ctx.restore();
   }
 
   function drawPillar(ctx, p, theme) {
-    // Contact shadow
+    // Directional cast shadow (top-left key light)
+    ctx.fillStyle = 'rgba(0,0,0,0.40)';
+    ctx.beginPath();
+    ctx.moveTo(p.x + p.w, p.y + 6);
+    ctx.lineTo(p.x + p.w + 10, p.y + 14);
+    ctx.lineTo(p.x + p.w + 10, p.y + p.h + 10);
+    ctx.lineTo(p.x + 10, p.y + p.h + 10);
+    ctx.lineTo(p.x, p.y + p.h);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2.5D extruded front wall face
+    ctx.fillStyle = adjustHex(theme.wallOuter, -8);
+    ctx.fillRect(p.x, p.y + p.h - 14, p.w, 14);
+    ctx.fillStyle = adjustHex(theme.wallOuter, 6);
+    ctx.fillRect(p.x + 3, p.y + p.h - 12, p.w - 6, 10);
     ctx.fillStyle = 'rgba(0,0,0,0.38)';
-    ctx.fillRect(p.x + 5, p.y + 8, p.w, p.h);
+    ctx.fillRect(p.x + 12, p.y + p.h - 14, 2, 14);
+    ctx.fillRect(p.x + p.w - 14, p.y + p.h - 14, 2, 14);
 
-    // Pillar side
-    ctx.fillStyle = theme.wallOuter;
-    ctx.fillRect(p.x, p.y, p.w, p.h);
+    // Lit upper cap slab
+    ctx.fillStyle = adjustHex(theme.wallTrim, 12);
+    ctx.fillRect(p.x, p.y, p.w, p.h - 12);
+    ctx.fillStyle = adjustHex(theme.wallTrim, -4);
+    ctx.fillRect(p.x + 4, p.y + 4, p.w - 8, p.h - 20);
 
-    // Top stone face
-    ctx.fillStyle = theme.wallTrim;
-    ctx.fillRect(p.x + 2, p.y + 2, p.w - 4, p.h - 10);
+    // Rim bevel highlight
+    ctx.fillStyle = 'rgba(255,244,224,0.22)';
+    ctx.fillRect(p.x + 2, p.y + 2, p.w - 4, 3);
+    ctx.fillRect(p.x + 2, p.y + 2, 3, p.h - 16);
 
-    // Accent groove
-    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
+    // Ink outline
+    ctx.strokeStyle = '#120d16';
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y + p.h - 13);
+    ctx.lineTo(p.x + p.w, p.y + p.h - 13);
+    ctx.stroke();
+
+    // Carved geometric sanctum rune in cap center
+    var rcx = p.x + p.w * 0.5;
+    var rcy = p.y + (p.h - 13) * 0.5;
+    ctx.save();
     ctx.strokeStyle = theme.accent;
-    ctx.globalAlpha = 0.35;
-    ctx.strokeRect(p.x + 10, p.y + 9, p.w - 20, p.h - 24);
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.52;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(rcx, rcy - 8); ctx.lineTo(rcx + 8, rcy); ctx.lineTo(rcx, rcy + 8); ctx.lineTo(rcx - 8, rcy);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath(); ctx.arc(rcx, rcy, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
 
   function drawUrn(ctx, u) {
     ctx.save();
     ctx.translate(u.x, u.y);
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    // Directional cast shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.beginPath();
-    ctx.ellipse(0, 13, 15, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(3, 14, 16, 7.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#6f4b3e';
+    // Shaded terracotta body
+    var bg = ctx.createLinearGradient(-14, -10, 14, 14);
+    bg.addColorStop(0, '#a66b52');
+    bg.addColorStop(0.55, '#764839');
+    bg.addColorStop(1, '#44261f');
+    ctx.fillStyle = bg;
     ctx.beginPath();
     ctx.ellipse(0, 2, 14, 15, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#2d1c17';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#1f120e';
+    ctx.lineWidth = 2.1;
     ctx.stroke();
 
-    // Rim
-    ctx.fillStyle = '#926552';
+    // Painted gold Fuyuki band
+    ctx.strokeStyle = '#e0b05c';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(0, -11, 9, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(-12.5, 2); ctx.quadraticCurveTo(0, 7.5, 12.5, 2);
     ctx.stroke();
 
-    // Cracks if hit
+    // Ceramic specular glint
+    ctx.fillStyle = 'rgba(255,236,214,0.36)';
+    ctx.beginPath();
+    ctx.ellipse(-6, -3, 3.2, 6, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hollow top rim
+    ctx.fillStyle = '#9c6750';
+    ctx.beginPath();
+    ctx.ellipse(0, -11, 9.5, 4.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1f120e';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = '#24130f';
+    ctx.beginPath();
+    ctx.ellipse(0, -11, 6.2, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Jagged cracks when damaged
     if (u.hp < 2) {
-      ctx.strokeStyle = '#1b0f0c';
+      ctx.strokeStyle = '#180c08';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-4, -8); ctx.lineTo(2, 1); ctx.lineTo(-3, 10);
+      ctx.moveTo(-4, -8); ctx.lineTo(2, 0); ctx.lineTo(-3, 9);
+      ctx.moveTo(2, 0); ctx.lineTo(8, 5);
       ctx.stroke();
     }
     ctx.restore();
@@ -1168,39 +1280,73 @@
 
   function drawPedestal(ctx, pd, time, canAfford) {
     var bob = Math.sin(time * 3.8 + pd.x) * 4;
+    var col = pd.color || '#e6b85c';
     ctx.save();
     ctx.translate(pd.x, pd.y);
 
-    // Stone pedestal base
-    ctx.fillStyle = '#18121e';
-    ctx.fillRect(-20, 4, 40, 14);
-    ctx.fillStyle = '#6f6278';
-    ctx.fillRect(-22, 0, 44, 8);
+    // Base cast shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.beginPath(); ctx.ellipse(2, 16, 28, 10, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Tiered stone altar plinth
+    ctx.fillStyle = '#241b2c';
+    ctx.fillRect(-26, 6, 52, 10);
+    ctx.strokeStyle = '#120c18'; ctx.lineWidth = 2; ctx.strokeRect(-26, 6, 52, 10);
+    ctx.fillStyle = '#5c4e68';
+    ctx.fillRect(-21, -2, 42, 10);
+    ctx.fillStyle = '#8b7899';
+    ctx.fillRect(-22, -4, 44, 5);
     ctx.strokeStyle = '#e6b85c';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(-22, 0, 44, 8);
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(-22, -4, 44, 6);
 
     if (!pd.taken) {
-      // Relic floating emblem
-      ctx.translate(0, -18 + bob);
-      ctx.fillStyle = pd.color || '#e6b85c';
+      // Cached light halo + vertical shaft
+      var pGlow = getGlowSprite(col.charAt(0) === '#' ? col : '#e6b85c', 128);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.28 + Math.sin(time * 3.2) * 0.08;
+      ctx.drawImage(pGlow, -48, -68 + bob, 96, 96);
+      ctx.fillStyle = 'rgba(255,244,214,0.09)';
+      ctx.fillRect(-14, -76, 28, 72);
+      ctx.restore();
+
+      // Rotating outer filigree ring
+      ctx.save();
+      ctx.translate(0, -22 + bob);
+      ctx.save();
+      ctx.rotate(time * 1.1);
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-14, -14, 28, 28);
+      ctx.restore();
+
+      // Faceted relic core jewel
+      ctx.fillStyle = col;
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(0, -14); ctx.lineTo(13, 0); ctx.lineTo(0, 14); ctx.lineTo(-13, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(0, -14); ctx.lineTo(11, 0); ctx.lineTo(0, 14); ctx.lineTo(-11, 0);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath();
+      ctx.moveTo(0, -10); ctx.lineTo(5, -1); ctx.lineTo(0, 2); ctx.lineTo(-5, -1);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
 
-      // Label pill above pedestal
+      // Crisp name / price pill
       ctx.font = 'bold 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(10, 7, 14, 0.85)';
       var label = pd.price > 0 ? pd.name + ' (' + pd.price + '◆)' : pd.name;
-      var tw = Math.max(76, ctx.measureText(label).width + 14);
-      ctx.fillRect(-tw * 0.5, -40, tw, 18);
-      ctx.fillStyle = canAfford ? '#ffe6a8' : '#ff7b8a';
-      ctx.fillText(label, 0, -27);
+      var tw = Math.max(82, ctx.measureText(label).width + 18);
+      ctx.fillStyle = 'rgba(10, 7, 15, 0.90)';
+      ctx.fillRect(-tw * 0.5, -66, tw, 20);
+      ctx.strokeStyle = canAfford ? '#e6b85c' : '#d94c60';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(-tw * 0.5, -66, tw, 20);
+      ctx.fillStyle = canAfford ? '#ffebb5' : '#ff8c9b';
+      ctx.fillText(label, 0, -52);
     }
     ctx.restore();
   }
@@ -1208,25 +1354,62 @@
   function drawStairs(ctx, x, y, time) {
     ctx.save();
     ctx.translate(x, y);
-    var pulse = 0.72 + Math.sin(time * 4.2) * 0.2;
-    ctx.fillStyle = '#09060c';
+
+    // Radial golden vortex glow
+    var stGlow = getGlowSprite('#f5c962', 160);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.34 + Math.sin(time * 3.8) * 0.1;
+    ctx.drawImage(stGlow, -68, -68, 136, 136);
+    ctx.restore();
+
+    // Carved octagonal stone well rim
+    ctx.fillStyle = '#1e1624';
     ctx.strokeStyle = '#e6b85c';
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, 30, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#07040b';
+    ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.fill();
 
-    ctx.strokeStyle = 'rgba(230, 184, 92, ' + pulse + ')';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 20 + Math.sin(time * 5) * 2.5, 0, Math.PI * 2);
-    ctx.stroke();
+    // 8 inlaid brass pips
+    ctx.fillStyle = '#ffe18f';
+    for (var p = 0; p < 8; p++) {
+      var pa = (p * Math.PI) / 4;
+      ctx.beginPath(); ctx.arc(Math.cos(pa) * 32, Math.sin(pa) * 32, 2.1, 0, Math.PI * 2); ctx.fill();
+    }
 
-    ctx.fillStyle = '#ffe9b3';
+    // Counter-rotating Grail descent arcs
+    ctx.save();
+    ctx.rotate(time * 1.6);
+    ctx.strokeStyle = '#ffd978';
+    ctx.lineWidth = 2.6;
+    for (var i = 0; i < 3; i++) {
+      var a0 = (i * Math.PI * 2) / 3;
+      ctx.beginPath(); ctx.arc(0, 0, 22, a0, a0 + 1.15); ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.rotate(-time * 2.2);
+    ctx.strokeStyle = '#ff6478';
+    ctx.lineWidth = 2.2;
+    for (var j = 0; j < 2; j++) {
+      var b0 = j * Math.PI;
+      ctx.beginPath(); ctx.arc(0, 0, 14, b0, b0 + 1.5); ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.fillStyle = '#fff3cf';
+    ctx.beginPath(); ctx.arc(0, 0, 5 + Math.sin(time * 6) * 1.5, 0, Math.PI * 2); ctx.fill();
+
+    // Crisp pill badge
+    ctx.fillStyle = 'rgba(10, 7, 15, 0.88)';
+    ctx.fillRect(-44, 38, 88, 18);
+    ctx.strokeStyle = '#e6b85c'; ctx.lineWidth = 1.2; ctx.strokeRect(-44, 38, 88, 18);
+    ctx.fillStyle = '#ffebb5';
     ctx.font = 'bold 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('NEXT FLOOR', 0, 44);
+    ctx.fillText('NEXT FLOOR', 0, 51);
     ctx.restore();
   }
 
