@@ -1328,109 +1328,148 @@
     ctx.rotate(pr.angle);
 
     if (pr.isNp) {
-      // Caladbolg II spiral drill arrow
-      ctx.fillStyle = 'rgba(176, 108, 255, 0.34)';
+      // Caladbolg II spiral drill + cached additive halo
+      var npGlow = getGlowSprite('#b06cff', 96);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.56;
+      ctx.drawImage(npGlow, -52, -34, 104, 68);
+      ctx.restore();
+
+      // Speed-line wake
+      ctx.fillStyle = 'rgba(218, 168, 255, 0.36)';
       ctx.beginPath();
-      ctx.ellipse(-6, 0, 34, 15, 0, 0, Math.PI * 2);
+      ctx.moveTo(-4, -10); ctx.lineTo(-48, 0); ctx.lineTo(-4, 10); ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#f5e8ff';
+      // Spiral bolt body
+      ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#a04bff';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(26, 0); ctx.lineTo(-18, -9); ctx.lineTo(-10, 0); ctx.lineTo(-18, 9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(28, 0); ctx.lineTo(-20, -9.5); ctx.lineTo(-10, 0); ctx.lineTo(-20, 9.5); ctx.closePath();
+      ctx.fill(); ctx.stroke();
 
-      ctx.strokeStyle = '#ff7fb8';
-      ctx.lineWidth = 2;
+      // Helical rotating bands
+      ctx.strokeStyle = '#ff7fb8'; ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(-14, -7); ctx.lineTo(10, 7);
-      ctx.moveTo(-4, -8); ctx.lineTo(18, 4);
+      ctx.moveTo(-16, -7.5); ctx.quadraticCurveTo(-2, 0, 12, 7.5);
+      ctx.moveTo(-4, -8.5); ctx.quadraticCurveTo(8, 0, 20, 4.5);
       ctx.stroke();
     } else if (pr.friendly) {
-      // Kanshou (dark) or Bakuya (white) blade, enlarged/glowing on Overedge
       var s = pr.size || 1;
       ctx.scale(s, s);
+
+      // Tapered crescent motion trail
+      ctx.fillStyle = pr.overedge ? 'rgba(255, 82, 104, 0.36)' : (pr.bladeType === 'kanshou' ? 'rgba(180, 192, 224, 0.24)' : 'rgba(255, 255, 255, 0.30)');
+      ctx.beginPath();
+      ctx.moveTo(2, -4.5); ctx.lineTo(-24, 0); ctx.lineTo(2, 4.5); ctx.closePath();
+      ctx.fill();
+
       if (pr.overedge) {
-        ctx.fillStyle = 'rgba(255, 78, 96, 0.38)';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 19, 8, 0, 0, Math.PI * 2);
-        ctx.fill();
+        var ovGlow = getGlowSprite('#ff4e68', 64);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.42;
+        ctx.drawImage(ovGlow, -26, -18, 52, 36);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255, 214, 220, 0.78)'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(4, 0, 14, -0.75, 0.75); ctx.stroke();
       }
-      ctx.fillStyle = pr.bladeType === 'kanshou' ? '#1f202c' : '#f4f6fc';
-      ctx.strokeStyle = pr.overedge ? '#ff6478' : (pr.bladeType === 'kanshou' ? '#cfd4e4' : '#2a2434');
-      ctx.lineWidth = pr.overedge ? 2 : 1.5;
+
+      ctx.fillStyle = pr.bladeType === 'kanshou' ? '#171923' : '#f7f9ff';
+      ctx.strokeStyle = pr.overedge ? '#ff6478' : (pr.bladeType === 'kanshou' ? '#dde3f2' : '#262133');
+      ctx.lineWidth = pr.overedge ? 2.1 : 1.5;
       ctx.beginPath();
-      ctx.moveTo(-11, -3);
-      ctx.lineTo(9, -4);
-      ctx.lineTo(15, 0);
-      ctx.lineTo(9, 4);
-      ctx.lineTo(-11, 2.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(-11, -2.8); ctx.lineTo(8, -4.4); ctx.lineTo(16, 0); ctx.lineTo(8, 4.4); ctx.lineTo(-11, 2.6);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = pr.bladeType === 'kanshou' ? 'rgba(255,255,255,0.45)' : 'rgba(40,36,56,0.3)';
+      ctx.fillRect(-4, -1.2, 13, 1.3);
     } else {
-      // Enemy mana orb / bone dart (high-contrast rim for instant mobile legibility)
-      ctx.fillStyle = pr.color || '#ff4e60';
-      ctx.strokeStyle = '#fff3f0';
-      ctx.lineWidth = 2;
+      // High-contrast enemy orb: dark outer rim, saturated aura, comet tail, blazing white core
+      var r = pr.radius;
+      var col = pr.color || '#ff4e60';
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.34;
       ctx.beginPath();
-      ctx.arc(0, 0, pr.radius, 0, Math.PI * 2);
+      ctx.moveTo(0, -r * 0.7); ctx.lineTo(-r * 2.5, 0); ctx.lineTo(0, r * 0.7); ctx.closePath();
       ctx.fill();
-      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = '#18060e'; ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col; ctx.strokeStyle = '#fff6f8'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(1.1, -0.6, r * 0.44, 0, Math.PI * 2); ctx.fill();
     }
+    ctx.restore();
+  }
+
+  function drawUbwSword(ctx, x, y, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.fillStyle = 'rgba(255, 198, 92, 0.25)';
+    ctx.fillRect(-4, -16, 8, 32);
+    // Blade
+    ctx.fillStyle = '#fff4d6'; ctx.strokeStyle = '#703812'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(3.6, -7); ctx.lineTo(3.2, 6); ctx.lineTo(-3.2, 6); ctx.lineTo(-3.6, -7); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Guard & hilt
+    ctx.fillStyle = '#e6b85c';
+    ctx.fillRect(-6, 5, 12, 2.6); ctx.strokeRect(-6, 5, 12, 2.6);
+    ctx.fillStyle = '#3b1e16';
+    ctx.fillRect(-1.8, 7.6, 3.6, 6);
     ctx.restore();
   }
 
   function drawPickup(ctx, pk, time) {
     var bob = Math.sin(time * 5 + pk.x * 0.1) * 3;
+    var gHex = pk.kind === 'hp' ? '#ff4e60' : (pk.kind === 'ward' ? '#ff7fb8' : (pk.kind === 'np' ? '#b06cff' : '#ffd26b'));
+    var pkGlow = getGlowSprite(gHex, 64);
+
     ctx.save();
     ctx.translate(pk.x, pk.y + bob);
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
-    ctx.beginPath();
-    ctx.ellipse(0, 10 - bob, 9, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.26 + Math.sin(time * 4.5 + pk.x) * 0.08;
+    ctx.drawImage(pkGlow, -22, -22, 44, 44);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.beginPath(); ctx.ellipse(0, 11 - bob, 10, 4.2, 0, 0, Math.PI * 2); ctx.fill();
 
     if (pk.kind === 'hp') {
-      ctx.fillStyle = '#ff4e60';
-      ctx.strokeStyle = '#fff0f2';
-      ctx.lineWidth = 1.6;
+      ctx.fillStyle = '#e62e46'; ctx.strokeStyle = '#fff0f4'; ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(-3.5, -2, 5, 0, Math.PI * 2);
-      ctx.arc(3.5, -2, 5, 0, Math.PI * 2);
-      ctx.moveTo(-8.2, 0);
-      ctx.lineTo(0, 9);
-      ctx.lineTo(8.2, 0);
-      ctx.fill();
+      ctx.arc(-3.6, -2, 5.2, 0, Math.PI * 2); ctx.arc(3.6, -2, 5.2, 0, Math.PI * 2);
+      ctx.moveTo(-8.6, 0); ctx.lineTo(0, 9.5); ctx.lineTo(8.6, 0); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath(); ctx.arc(-4.2, -3.5, 1.8, 0, Math.PI * 2); ctx.fill();
     } else if (pk.kind === 'ward') {
-      ctx.fillStyle = '#ff7fb8';
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = '#ff6eb0'; ctx.strokeStyle = '#fff5fa'; ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.moveTo(0, -10); ctx.lineTo(9, -3); ctx.lineTo(6, 9); ctx.lineTo(-6, 9); ctx.lineTo(-9, -3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(0, -10.5); ctx.lineTo(9, -3); ctx.lineTo(6, 9); ctx.lineTo(-6, 9); ctx.lineTo(-9, -3); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(4, -2); ctx.lineTo(0, 3); ctx.lineTo(-4, -2); ctx.closePath(); ctx.fill();
     } else if (pk.kind === 'qp') {
-      ctx.fillStyle = pk.amount >= 5 ? '#ffe07d' : '#e6b85c';
-      ctx.strokeStyle = '#33200a';
-      ctx.lineWidth = 1.5;
+      var big = pk.amount >= 5;
+      ctx.fillStyle = big ? '#ffe88c' : '#e6b85c'; ctx.strokeStyle = '#33200a'; ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(0, -8); ctx.lineTo(7, 0); ctx.lineTo(0, 8); ctx.lineTo(-7, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(0, big ? -10 : -8.5); ctx.lineTo(big ? 8.5 : 7, 0); ctx.lineTo(0, big ? 10 : 8.5); ctx.lineTo(big ? -8.5 : -7, 0); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath(); ctx.moveTo(0, -5.5); ctx.lineTo(3, -1); ctx.lineTo(0, 1); ctx.lineTo(-3, -1); ctx.closePath(); ctx.fill();
     } else if (pk.kind === 'np') {
-      ctx.fillStyle = '#b06cff';
-      ctx.strokeStyle = '#f2e8ff';
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = '#a85cff'; ctx.strokeStyle = '#f5ebff'; ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(0, -9); ctx.lineTo(6, -1); ctx.lineTo(0, 9); ctx.lineTo(-6, -1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(0, -10); ctx.lineTo(6.5, -1); ctx.lineTo(0, 10); ctx.lineTo(-6.5, -1); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(0, -2, 2.2, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -1586,6 +1625,7 @@
     drawEnemy: drawEnemy,
     drawBoss: drawBoss,
     drawProjectile: drawProjectile,
+    drawUbwSword: drawUbwSword,
     drawPickup: drawPickup,
     drawPedestal: drawPedestal,
     drawStairs: drawStairs
