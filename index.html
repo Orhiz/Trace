@@ -3,136 +3,182 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0d12">
-  <title>TRACE // GRAIL</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <meta name="theme-color" content="#0d0b10">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>TRACE ON: Fuyuki Sanctum</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="app">
-    <canvas id="game-canvas" aria-label="Game Arena"></canvas>
+  <div id="app" class="app-shell">
+    <canvas id="gameCanvas" aria-label="TRACE ON game arena"></canvas>
 
-    <!-- In-Game HUD (non-blocking container) -->
-    <div id="hud" class="hidden">
-      <div id="hud-top">
-        <div class="hud-left">
-          <div id="hud-hearts" class="hearts" aria-label="Health"></div>
-          <div class="hud-stats">
-            <span class="stat-pill" id="hud-floor">F1</span>
-            <span class="stat-pill shard-pill">◆ <span id="hud-shards">0</span></span>
-            <span class="stat-pill key-pill">⚿ <span id="hud-keys">0</span></span>
-            <span class="stat-pill bomb-pill">◉ <span id="hud-bombs">1</span></span>
-            <span class="stat-pill aias-pill hidden" id="hud-aias">AIAS</span>
-          </div>
-        </div>
-
-        <div class="hud-right">
-          <canvas id="minimap-canvas" width="96" height="96" aria-label="Floor Map"></canvas>
-          <div class="hud-actions">
-            <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Sound">♪</button>
-            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause">II</button>
-          </div>
+    <!-- Compact gameplay HUD (kept slim so it never crowds small Android screens) -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-left">
+        <div id="hudHearts" class="hud-hearts" aria-label="Vitality and wards"></div>
+        <div class="hud-stats-row">
+          <span class="hud-pill" title="QP Shards"><span class="ico ico-qp">◆</span><span id="hudQp">0</span></span>
+          <span class="hud-pill" title="NP Charges"><span class="ico ico-np">✦</span><span id="hudNp">3/3</span></span>
+          <span class="hud-pill hud-floor" id="hudFloor">F1</span>
         </div>
       </div>
 
-      <!-- Item / Room Toast -->
-      <div id="toast" class="toast hidden" role="status" aria-live="polite">
-        <div id="toast-title" class="toast-title"></div>
-        <div id="toast-sub" class="toast-sub"></div>
-      </div>
-
-      <!-- Boss Bar -->
-      <div id="boss-bar-wrap" class="boss-bar-wrap hidden">
-        <div id="boss-name" class="boss-name">LANCER // CÚ CHULAINN</div>
-        <div class="boss-track">
-          <div id="boss-fill" class="boss-fill"></div>
+      <div class="hud-right">
+        <canvas id="minimapCanvas" width="96" height="72" class="minimap" aria-label="Floor minimap"></canvas>
+        <div class="hud-buttons">
+          <button id="btnMute" class="icon-btn" type="button" aria-label="Toggle audio">🔊</button>
+          <button id="btnPause" class="icon-btn" type="button" aria-label="Pause game">❚❚</button>
         </div>
       </div>
+    </header>
 
-      <!-- Bottom NP Action Button -->
-      <div id="hud-bottom">
-        <button id="btn-np" class="np-btn" type="button" disabled aria-label="Activate Unlimited Blade Works">
-          <span class="np-label">TRACE</span>
-          <span id="np-pips" class="np-pips"></span>
+    <!-- Transient center banners (room / relic / floor / boss HP) -->
+    <div id="bossBarWrap" class="boss-bar-wrap hidden">
+      <div id="bossName" class="boss-name"></div>
+      <div class="boss-bar-track">
+        <div id="bossBarFill" class="boss-bar-fill"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- Dedicated non-overlapping touch layer (strict pointerId separation) -->
+    <div id="touchLayer" class="touch-layer hidden" aria-hidden="true">
+      <div id="leftPadZone" class="pad-zone pad-zone-left">
+        <div id="moveBase" class="stick-base">
+          <div id="moveKnob" class="stick-knob"></div>
+        </div>
+        <span class="pad-hint">MOVE</span>
+      </div>
+
+      <div id="rightPadZone" class="pad-zone pad-zone-right">
+        <div id="aimBase" class="stick-base stick-base-aim">
+          <div id="aimKnob" class="stick-knob stick-knob-aim"></div>
+        </div>
+        <span class="pad-hint">TRACE / FIRE</span>
+      </div>
+
+      <div class="action-cluster">
+        <button id="btnStep" class="action-btn action-step" type="button" aria-label="Evade Step">
+          <span class="action-label">STEP</span>
+          <span id="stepCdRing" class="action-cd"></span>
         </button>
-        <button id="btn-bomb" class="bomb-btn" type="button" aria-label="Drop Broken Phantasm Bomb">
-          <span class="bomb-label">BOMB</span>
-          <span id="bomb-count" class="bomb-count">1</span>
+        <button id="btnNp" class="action-btn action-np" type="button" aria-label="Fire Caladbolg II Noble Phantasm">
+          <span class="action-label">NP</span>
+          <span id="npBadge" class="action-badge">3</span>
+          <span id="npCdRing" class="action-cd"></span>
         </button>
       </div>
     </div>
 
-    <!-- Title Overlay -->
-    <div id="screen-title" class="overlay">
-      <div class="panel panel-scroll">
-        <div class="eyebrow">FATE // ROGUELIKE SLICE</div>
-        <h1 class="game-title">TRACE <span>//</span> GRAIL</h1>
-        <p class="subtitle">Project twin blades. Clear the floor. Defeat Lancer to descend.</p>
+    <!-- Title Screen -->
+    <section id="titleScreen" class="overlay overlay-title">
+      <div class="panel panel-title scroll-y">
+        <div class="crest-mark" aria-hidden="true">
+          <span class="crest-ring"></span>
+          <span class="crest-blade crest-blade-l"></span>
+          <span class="crest-blade crest-blade-r"></span>
+        </div>
+        <p class="eyebrow">FUYUKI SANCTUM</p>
+        <h1 class="game-title">TRACE ON</h1>
+        <p class="subtitle">Archer (EMIYA) · Vertical Slice</p>
 
-        <div class="hero-card">
-          <div class="hero-badge" aria-hidden="true"></div>
-          <div class="hero-info">
-            <div class="hero-name">ARCHER (EMIYA)</div>
-            <div class="hero-desc">Kanshou &amp; Bakuya • NP: Unlimited Blade Works</div>
+        <div class="char-card">
+          <div class="char-swatch" aria-hidden="true"></div>
+          <div class="char-info">
+            <div class="char-name">ARCHER</div>
+            <div class="char-meta">Twin Projected Blades · Eye of the Mind · Caladbolg II</div>
           </div>
         </div>
 
-        <div class="meta-row">
-          <div>BEST FLOOR <strong id="meta-best-floor">1</strong></div>
-          <div>BEST SCORE <strong id="meta-best-score">0</strong></div>
-          <div>RUNS <strong id="meta-runs">0</strong></div>
+        <div class="menu-stack">
+          <button id="btnContinue" class="btn btn-accent hidden" type="button">RESUME RUN</button>
+          <button id="btnPlay" class="btn btn-primary" type="button">NEW RUN</button>
+          <div class="menu-row">
+            <button id="btnTitleMute" class="btn btn-secondary" type="button">SFX: ON</button>
+            <button id="btnTitleControls" class="btn btn-secondary" type="button">CONTROLS</button>
+          </div>
         </div>
 
-        <button id="btn-play" class="btn-primary" type="button">BEGIN SUMMON</button>
+        <div id="bestRunMeta" class="best-meta">Best: Floor 1 · 0 Cleared</div>
+      </div>
+    </section>
 
-        <div class="controls-hint">
-          <div><strong>Touch:</strong> Left Move • Right 4-Way Fire • <strong>TRACE</strong> NP • <strong>BOMB</strong> Blast</div>
-          <div><strong>Keys:</strong> WASD Move • Arrows 4-Way • Space NP • B/E Bomb • P Pause</div>
+    <!-- Pause / Settings Modal -->
+    <section id="pauseScreen" class="overlay hidden">
+      <div class="panel scroll-y">
+        <h2 class="panel-title">PAUSED</h2>
+        <div class="stat-grid" id="pauseStats"></div>
+
+        <div class="section-label">RELICS TRACED</div>
+        <div id="pauseItems" class="item-chips"></div>
+
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span>Auto-Aim Assist</span>
+            <input id="chkAutoAim" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>Reduce Screen Shake</span>
+            <input id="chkReduceShake" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>Show Control Hints</span>
+            <input id="chkShowHints" type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <span>Sound Effects</span>
+            <input id="chkSound" type="checkbox">
+          </label>
+        </div>
+
+        <div class="menu-stack">
+          <button id="btnResume" class="btn btn-primary" type="button">RESUME</button>
+          <button id="btnRestart" class="btn btn-secondary" type="button">RESTART RUN</button>
+          <button id="btnQuitTitle" class="btn btn-ghost" type="button">TITLE SCREEN</button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- Pause Overlay -->
-    <div id="screen-pause" class="overlay hidden">
-      <div class="panel panel-scroll">
-        <h2 class="modal-title">PAUSED</h2>
-        <div class="stats-grid">
-          <div class="stat-box"><span>FLOOR</span><strong id="pause-floor">1</strong></div>
-          <div class="stat-box"><span>DMG</span><strong id="pause-dmg">12</strong></div>
-          <div class="stat-box"><span>RATE</span><strong id="pause-rate">3.8</strong></div>
-          <div class="stat-box"><span>KILLS</span><strong id="pause-kills">0</strong></div>
+    <!-- Controls Help Modal -->
+    <section id="controlsScreen" class="overlay hidden">
+      <div class="panel scroll-y">
+        <h2 class="panel-title">CONTROLS</h2>
+        <div class="controls-list">
+          <div class="ctrl-item"><strong>Left Pad / WASD</strong><span>Move Archer smoothly in 8 directions</span></div>
+          <div class="ctrl-item"><strong>Right Pad / Arrows</strong><span>Project &amp; fire Kanshou / Bakuya (every 4th pair is Overedge)</span></div>
+          <div class="ctrl-item"><strong>STEP / Space / Shift</strong><span>Eye of the Mind sidestep with brief invulnerability</span></div>
+          <div class="ctrl-item"><strong>NP / E / Q</strong><span>Fire Caladbolg II (piercing Broken Phantasm explosion)</span></div>
+          <div class="ctrl-item"><strong>Rooms</strong><span>Gold door = Treasure Relic · Cyan door = Shop · Red skull = Boss</span></div>
+          <div class="ctrl-item"><strong>Auto-Save</strong><span>Progress saves every room &amp; when switching Android apps</span></div>
         </div>
-        <div class="items-owned-wrap">
-          <div class="small-label">TRACED RELICS</div>
-          <div id="pause-items" class="items-owned">None yet</div>
-        </div>
-        <button id="btn-resume" class="btn-primary" type="button">RESUME</button>
-        <button id="btn-pause-mute" class="btn-secondary" type="button">SOUND: ON</button>
-        <button id="btn-restart" class="btn-secondary" type="button">RESTART RUN</button>
+        <button id="btnControlsClose" class="btn btn-primary" type="button">GOT IT</button>
       </div>
-    </div>
+    </section>
 
-    <!-- Game Over Overlay -->
-    <div id="screen-gameover" class="overlay hidden">
-      <div class="panel panel-scroll">
-        <div class="eyebrow">SPIRIT ORIGIN DISPERSED</div>
-        <h2 class="modal-title">RUN ENDED</h2>
-        <div class="stats-grid">
-          <div class="stat-box"><span>FLOOR</span><strong id="go-floor">1</strong></div>
-          <div class="stat-box"><span>SCORE</span><strong id="go-score">0</strong></div>
-          <div class="stat-box"><span>KILLS</span><strong id="go-kills">0</strong></div>
-          <div class="stat-box"><span>SHARDS</span><strong id="go-shards">0</strong></div>
+    <!-- Game Over / Victory Screen -->
+    <section id="endScreen" class="overlay hidden">
+      <div class="panel scroll-y">
+        <p id="endEyebrow" class="eyebrow">PROJECTION SHATTERED</p>
+        <h2 id="endTitle" class="panel-title">DEFEAT</h2>
+        <div id="endStats" class="stat-grid"></div>
+        <div class="section-label">RELICS</div>
+        <div id="endItems" class="item-chips"></div>
+        <div class="menu-stack">
+          <button id="btnEndAscend" class="btn btn-accent hidden" type="button">DESCEND (ASCENSION +)</button>
+          <button id="btnEndRetry" class="btn btn-primary" type="button">NEW RUN</button>
+          <button id="btnEndTitle" class="btn btn-ghost" type="button">TITLE</button>
         </div>
-        <button id="btn-retry" class="btn-primary" type="button">TRACE AGAIN</button>
-        <button id="btn-title" class="btn-secondary" type="button">TITLE SCREEN</button>
       </div>
-    </div>
+    </section>
   </div>
 
-  <!-- Ordered classic scripts (zero bundler / zero modules) -->
-  <script src="js/data.js?v=4"></script>
-  <script src="js/save.js?v=4"></script>
-  <script src="js/art.js?v=4"></script>
-  <script src="js/engine.js?v=4"></script>
-  <script src="js/ui.js?v=4"></script>
+  <!-- Classic ordered scripts: zero bundler, zero external dependencies -->
+  <script src="js/data.js"></script>
+  <script src="js/save.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ui.js"></script>
 </body>
 </html>
