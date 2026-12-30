@@ -770,160 +770,242 @@
   }
 
   function drawArcher(ctx, p, time) {
-    // Ground contact shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    // Eye of the Mind STEP cyan afterimages
+    if (p.stepTimer > 0) {
+      for (var gh = 2; gh >= 1; gh--) {
+        ctx.save();
+        ctx.globalAlpha = gh === 2 ? 0.16 : 0.28;
+        ctx.translate(p.x - (p.stepDirX || 0) * gh * 16, p.y - (p.stepDirY || 0) * gh * 16);
+        ctx.fillStyle = '#70ecff';
+        ctx.beginPath();
+        ctx.moveTo(-12, -4); ctx.lineTo(12, -4); ctx.lineTo(15, 17); ctx.lineTo(-15, 17); ctx.closePath();
+        ctx.fill();
+        ctx.beginPath(); ctx.arc(0, -14, 10, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Soft grounded contact shadow + subtle crimson hero aura
+    ctx.fillStyle = 'rgba(0,0,0,0.46)';
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 16, 17, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x + 1, p.y + 17, 18, 7.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Optional uploaded sprite sheet (bottom-center aligned by feet)
     var facingRight = Math.cos(p.aimAngle) >= 0;
-    var animIdx = Math.hypot(p.vx, p.vy) > 25 ? Math.floor(time * 9) : Math.floor(time * 3);
+    var speed = Math.hypot(p.vx, p.vy);
+    var animIdx = speed > 25 ? Math.floor(time * 9) : Math.floor(time * 3);
     if (drawSpriteAnim(ctx, 'archer', animIdx, p.x, p.y + 18, 48, facingRight)) {
       return;
     }
+
+    // Subtle hero readability halo under feet (helps track Archer during busy bullets)
+    var hGlow = getGlowSprite(p.shotSeq % 4 === 3 ? '#ff5268' : '#d6a45b', 96);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.14;
+    ctx.drawImage(hGlow, p.x - 30, p.y - 18, 60, 60);
+    ctx.restore();
 
     // Hurt blink / step ghosting
     if (p.invuln > 0 && Math.floor(time * 18) % 2 === 0 && p.stepTimer <= 0) {
       ctx.globalAlpha = 0.45;
     } else if (p.stepTimer > 0) {
-      ctx.globalAlpha = 0.72;
+      ctx.globalAlpha = 0.78;
     }
 
-    var speed = Math.hypot(p.vx, p.vy);
-    var bob = speed > 22 ? Math.sin(time * 14) * 2.2 : Math.sin(time * 3.5) * 0.9;
+    var moving = speed > 22;
+    var stride = moving ? Math.sin(time * 16) : 0;
+    var bob = moving ? Math.abs(Math.sin(time * 16)) * -2.6 : Math.sin(time * 3.4) * 0.9;
     var sway = Math.max(-1, Math.min(1, p.vx / 220));
+    var flutter = moving ? Math.sin(time * 18) * 2.5 : Math.sin(time * 4.2) * 1.2;
 
     ctx.save();
     ctx.translate(p.x, p.y + bob);
 
-    // Subtle aim direction projection line (helps mobile twin-stick accuracy!)
+    // Upgraded aim projection line with crisp arrow reticle
     if (p.showAimLine) {
+      var overReady = (p.shotSeq % 4 === 3);
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 92, 110, 0.36)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([7, 7]);
+      ctx.strokeStyle = overReady ? 'rgba(255, 84, 108, 0.56)' : 'rgba(230, 240, 255, 0.36)';
+      ctx.lineWidth = overReady ? 2.4 : 1.8;
+      ctx.setLineDash([6, 6]);
       ctx.beginPath();
       ctx.moveTo(Math.cos(p.aimAngle) * 24, Math.sin(p.aimAngle) * 24);
-      ctx.lineTo(Math.cos(p.aimAngle) * 112, Math.sin(p.aimAngle) * 112);
+      ctx.lineTo(Math.cos(p.aimAngle) * 106, Math.sin(p.aimAngle) * 106);
       ctx.stroke();
+      ctx.setLineDash([]);
+      var rx = Math.cos(p.aimAngle) * 112;
+      var ry = Math.sin(p.aimAngle) * 112;
+      ctx.translate(rx, ry);
+      ctx.rotate(p.aimAngle);
+      ctx.fillStyle = overReady ? '#ff5268' : '#e8f0ff';
+      ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -4); ctx.lineTo(-2, 0); ctx.lineTo(-4, 4); ctx.closePath(); ctx.fill();
       ctx.restore();
     }
 
-    // Red shroud coat tails (signature silhouette)
-    ctx.fillStyle = '#c42436';
-    ctx.strokeStyle = '#180c12';
-    ctx.lineWidth = 2.2;
+    // Animated dark boots stride
+    ctx.fillStyle = '#18141d';
+    ctx.strokeStyle = '#09060c';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(-5, 14 + stride * 3.2, 4.2, 3.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(5, 14 - stride * 3.2, 4.2, 3.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Inner shadowed red Holy Shroud back lining
+    ctx.fillStyle = '#6f111e';
     ctx.beginPath();
-    ctx.moveTo(-11, -3);
-    ctx.lineTo(11, -3);
-    ctx.lineTo(15 - sway * 6, 17);
-    ctx.lineTo(4 - sway * 4, 13);
-    ctx.lineTo(0 - sway * 3, 18);
-    ctx.lineTo(-5 - sway * 4, 13);
-    ctx.lineTo(-15 - sway * 6, 17);
+    ctx.moveTo(-10, -2); ctx.lineTo(10, -2);
+    ctx.lineTo(14 - sway * 8, 17);
+    ctx.lineTo(-14 - sway * 8, 17);
+    ctx.closePath(); ctx.fill();
+
+    // Outer layered red Holy Shroud split coat-tails
+    ctx.fillStyle = '#c82438';
+    ctx.strokeStyle = '#18080f';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(-11, -5);
+    ctx.lineTo(11, -5);
+    ctx.lineTo(16 - sway * 7 + flutter * 0.5, 16);
+    ctx.lineTo(8 - sway * 5, 13);
+    ctx.lineTo(5 - sway * 4, 17);
+    ctx.lineTo(0 - sway * 4 + flutter * 0.3, 12);
+    ctx.lineTo(-5 - sway * 4, 17);
+    ctx.lineTo(-8 - sway * 5, 13);
+    ctx.lineTo(-16 - sway * 7 - flutter * 0.5, 16);
     ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.fill(); ctx.stroke();
 
-    // Black fitted inner cuirass
-    ctx.fillStyle = '#1e1b22';
-    ctx.fillRect(-8, -7, 16, 15);
-    ctx.strokeStyle = '#6c7080';
-    ctx.lineWidth = 1.2;
+    // Top-left rim highlight on red shroud shoulder
+    ctx.fillStyle = 'rgba(255, 132, 142, 0.38)';
     ctx.beginPath();
-    ctx.moveTo(-7, -2); ctx.lineTo(7, -2);
-    ctx.moveTo(0, -6); ctx.lineTo(0, 7);
-    ctx.stroke();
+    ctx.moveTo(-10.5, -5); ctx.lineTo(-4, -5); ctx.lineTo(-7, 12); ctx.lineTo(-13.5, 12);
+    ctx.closePath(); ctx.fill();
 
-    // Red scarf / collar
-    ctx.fillStyle = '#e03446';
+    // Fitted black armor cuirass
+    ctx.fillStyle = '#201c26';
+    ctx.strokeStyle = '#0e0a12';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(-8.5, -8, 17, 16);
+    ctx.strokeRect(-8.5, -8, 17, 16);
+
+    // Silver metallic armor straps & belt buckle
+    ctx.strokeStyle = '#b4bccf';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(0, -7, 10, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(-8, -7); ctx.lineTo(8, 3);
+    ctx.moveTo(8, -7); ctx.lineTo(-8, 3);
+    ctx.stroke();
+    ctx.fillStyle = '#383040';
+    ctx.fillRect(-9, 3.5, 18, 3.2);
+    ctx.fillStyle = '#e6c57a';
+    ctx.fillRect(-2.5, 3, 5, 4.2);
 
-    // Held Twin Blades (Kanshou black left, Bakuya white right) rotated around aim
+    // Flared high crimson collar
+    ctx.fillStyle = '#dc2e44';
+    ctx.strokeStyle = '#18080f';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-11, -7); ctx.lineTo(-7, -11); ctx.lineTo(0, -6); ctx.lineTo(7, -11); ctx.lineTo(11, -7);
+    ctx.lineTo(7, -4); ctx.lineTo(-7, -4); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+
+    // Curved Kanshou (black) & Bakuya (white) with ribbons
     var ax = Math.cos(p.aimAngle);
     var ay = Math.sin(p.aimAngle);
     var px = -ay;
     var py = ax;
+    var kick = p.fireTimer > 0.08 ? Math.sin(p.fireTimer * 28) * 3 : 0;
+    var kOff = (p.shotSeq % 2 === 0) ? kick : 0;
+    var bOff = (p.shotSeq % 2 === 1) ? kick : 0;
 
-    // Kanshou (black cleaver blade)
+    // Kanshou (black cleaver blade + red cord)
     ctx.save();
-    ctx.translate(ax * 10 + px * 11, ay * 10 + py * 11);
-    ctx.rotate(p.aimAngle + 0.15);
-    ctx.fillStyle = '#1a1b24';
-    ctx.strokeStyle = '#d4d8e2';
-    ctx.lineWidth = 1.4;
+    ctx.translate(ax * (10 + kOff) + px * 12, ay * (10 + kOff) + py * 12);
+    ctx.rotate(p.aimAngle + 0.16);
+    ctx.strokeStyle = '#d9384a'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(-10 - sway * 3, 3.5); ctx.stroke();
+    ctx.fillStyle = '#171923';
+    ctx.strokeStyle = '#dce2f0';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-4, -2); ctx.lineTo(14, -4); ctx.lineTo(18, 0); ctx.lineTo(12, 3); ctx.lineTo(-4, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.moveTo(-4, -2.4); ctx.lineTo(10, -4.6); ctx.lineTo(19, -0.5); ctx.lineTo(13, 3.2); ctx.lineTo(-4, 2);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, -1.5); ctx.lineTo(14, -1.5); ctx.stroke();
     ctx.restore();
 
-    // Bakuya (white cleaver blade)
+    // Bakuya (ivory white cleaver blade + red cord)
     ctx.save();
-    ctx.translate(ax * 10 - px * 11, ay * 10 - py * 11);
-    ctx.rotate(p.aimAngle - 0.15);
-    ctx.fillStyle = '#f2f4fa';
-    ctx.strokeStyle = '#262330';
-    ctx.lineWidth = 1.4;
+    ctx.translate(ax * (10 + bOff) - px * 12, ay * (10 + bOff) - py * 12);
+    ctx.rotate(p.aimAngle - 0.16);
+    ctx.strokeStyle = '#d9384a'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(-10 - sway * 3, -3.5); ctx.stroke();
+    ctx.fillStyle = '#f5f7fc';
+    ctx.strokeStyle = '#1f1b2b';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-4, -2); ctx.lineTo(14, -3); ctx.lineTo(18, 0); ctx.lineTo(12, 4); ctx.lineTo(-4, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.moveTo(-4, -2); ctx.lineTo(13, -3.2); ctx.lineTo(19, 0.5); ctx.lineTo(10, 4.6); ctx.lineTo(-4, 2.4);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(30,28,44,0.42)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, 1.5); ctx.lineTo(14, 1.5); ctx.stroke();
     ctx.restore();
 
-    // Head (tanned skin)
-    ctx.fillStyle = '#c89b79';
-    ctx.strokeStyle = '#1b1111';
+    // Tanned head & ear shadow
+    ctx.fillStyle = '#c89572';
+    ctx.strokeStyle = '#1b1010';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, -14, 9.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    ctx.arc(0, -15, 9.6, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
 
-    // Swept-back white hair
-    ctx.fillStyle = '#f0f2f7';
+    // Expressive sharp eyes
+    var ex = ax * 2.3;
+    var ey = ay * 1.1;
+    ctx.fillStyle = '#1a1620';
+    ctx.fillRect(-4.6 + ex, -15.4 + ey, 3.2, 1.6);
+    ctx.fillRect(1.4 + ex, -15.4 + ey, 3.2, 1.6);
+    ctx.fillStyle = '#dce2f0';
+    ctx.fillRect(-4.2 + ex, -14.2 + ey, 2.4, 2.2);
+    ctx.fillRect(1.8 + ex, -14.2 + ey, 2.4, 2.2);
+
+    // Layered swept-back silver-white hair
+    ctx.fillStyle = '#cfd5e4';
+    ctx.strokeStyle = '#201b29';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-9, -15);
-    ctx.lineTo(-10, -24);
-    ctx.lineTo(-4, -21);
-    ctx.lineTo(0, -26);
-    ctx.lineTo(5, -21);
-    ctx.lineTo(10, -23);
-    ctx.lineTo(9, -15);
-    ctx.quadraticCurveTo(0, -20, -9, -15);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#221e2b';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
+    ctx.moveTo(-10, -16); ctx.lineTo(-12, -23); ctx.lineTo(-6, -22); ctx.lineTo(-4, -27);
+    ctx.lineTo(0, -24); ctx.lineTo(4, -28); ctx.lineTo(7, -22); ctx.lineTo(12, -23); ctx.lineTo(10, -16);
+    ctx.quadraticCurveTo(0, -21, -10, -16);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
 
-    // Subtle directional eyes
-    var ex = ax * 2.5;
-    var ey = ay * 1.2;
-    ctx.fillStyle = '#d4d8e8';
-    ctx.fillRect(-4 + ex, -14 + ey, 2.5, 2.5);
-    ctx.fillRect(1.5 + ex, -14 + ey, 2.5, 2.5);
+    // Bright crown rim highlight on hair
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-8, -19); ctx.lineTo(-4, -25.5); ctx.lineTo(0, -22.5); ctx.lineTo(4, -26); ctx.lineTo(7, -20.5);
+    ctx.quadraticCurveTo(0, -22, -8, -19);
+    ctx.closePath(); ctx.fill();
 
     ctx.restore();
     ctx.globalAlpha = 1;
 
-    // Ward petal halo indicator when player has Rho Ward HP
+    // Faceted Rho Aias rotating petal shield (when wardHp > 0)
     if (p.wardHp > 0) {
       var petals = Math.min(7, Math.ceil(p.wardHp * 0.5));
       ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.strokeStyle = 'rgba(255, 127, 184, 0.55)';
-      ctx.lineWidth = 2;
+      ctx.translate(p.x, p.y - 2);
       for (var k = 0; k < petals; k++) {
-        var ang = time * 1.6 + (k * Math.PI * 2) / petals;
+        var ang = time * 1.55 + (k * Math.PI * 2) / petals;
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.translate(27, 0);
+        ctx.fillStyle = 'rgba(255, 130, 192, 0.42)';
+        ctx.strokeStyle = '#ffd6ec';
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(0, 0, 26, ang - 0.18, ang + 0.18);
-        ctx.stroke();
+        ctx.moveTo(0, -7); ctx.lineTo(4.5, 0); ctx.lineTo(0, 7); ctx.lineTo(-2.5, 0);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.restore();
       }
       ctx.restore();
     }
