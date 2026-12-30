@@ -1015,233 +1015,308 @@
     ctx.save();
     ctx.translate(e.x, e.y);
 
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    // Grounded shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.40)';
     ctx.beginPath();
-    ctx.ellipse(0, e.flying ? 20 : 14, e.radius * 0.88, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(1, e.flying ? 21 : 14, e.radius * 0.92, 6.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Bone Archer telegraph laser before shot
+    // Bone Archer tightening telegraph sightline
     if (e.kind === 'boneArcher' && e.windupTimer > 0) {
+      var hot = e.windupTimer < 0.22;
       ctx.save();
-      ctx.strokeStyle = e.windupTimer < 0.2 ? 'rgba(255,80,96,0.9)' : 'rgba(255,180,96,0.55)';
-      ctx.lineWidth = e.windupTimer < 0.2 ? 2.5 : 1.5;
+      ctx.strokeStyle = hot ? 'rgba(255, 78, 96, 0.92)' : 'rgba(98, 224, 240, 0.58)';
+      ctx.lineWidth = hot ? 2.6 : 1.6;
+      ctx.setLineDash(hot ? [] : [8, 6]);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(e.aimAngle) * 320, Math.sin(e.aimAngle) * 320);
+      ctx.lineTo(Math.cos(e.aimAngle) * 340, Math.sin(e.aimAngle) * 340);
       ctx.stroke();
       ctx.restore();
     }
 
     var flash = e.flash > 0;
-    var bob = e.flying ? Math.sin(time * 6 + e.idSeed) * 5 - 8 : Math.sin(time * 9 + e.idSeed) * 1.5;
+    var bob = e.flying ? Math.sin(time * 6 + e.idSeed) * 5 - 8 : Math.sin(time * 10 + e.idSeed) * 1.6;
     ctx.translate(0, bob);
 
     if (e.kind === 'warrior') {
-      // Dragon Tooth Warrior (ivory skeleton knight with tattered violet cloth + sword)
-      ctx.fillStyle = flash ? '#ffffff' : '#58446e';
-      ctx.fillRect(-10, -4, 20, 15);
-      ctx.fillStyle = flash ? '#ffffff' : '#e6dfd1';
-      ctx.strokeStyle = '#1b141a';
-      ctx.lineWidth = 2;
+      // Dragon Tooth Warrior: tattered cape, horned skull & serrated sword
+      ctx.fillStyle = flash ? '#fff' : '#4a355e';
+      ctx.strokeStyle = '#140c1a';
+      ctx.lineWidth = 1.9;
       ctx.beginPath();
-      ctx.arc(0, -10, 9.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Eyes
-      ctx.fillStyle = '#ff4e60';
-      ctx.fillRect(-4.5, -12, 3, 3);
-      ctx.fillRect(1.5, -12, 3, 3);
-      // Bone sword
-      ctx.rotate(e.aimAngle);
-      ctx.fillStyle = flash ? '#fff' : '#d2cab8';
-      ctx.fillRect(10, -2.5, 16, 5);
+      ctx.moveTo(-11, -3); ctx.lineTo(11, -3); ctx.lineTo(14, 15); ctx.lineTo(4, 11); ctx.lineTo(0, 16); ctx.lineTo(-5, 11); ctx.lineTo(-14, 15);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      // Ribbed bone cuirass
+      ctx.fillStyle = flash ? '#fff' : '#ded6c6';
+      ctx.fillRect(-7, -3, 14, 11);
+      ctx.fillStyle = '#322638';
+      ctx.fillRect(-6, 0, 12, 1.8);
+      ctx.fillRect(-6, 4, 12, 1.8);
+
+      // Horned ivory skull helm
+      ctx.fillStyle = flash ? '#fff' : '#ece5d6';
+      ctx.beginPath(); ctx.arc(0, -10, 9.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = flash ? '#fff' : '#cfc5b0';
+      ctx.beginPath(); ctx.moveTo(-7, -15); ctx.lineTo(-13, -24); ctx.lineTo(-3, -18); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(7, -15); ctx.lineTo(13, -24); ctx.lineTo(3, -18); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ff384e';
+      ctx.fillRect(-4.6, -12, 3.2, 3.2);
+      ctx.fillRect(1.4, -12, 3.2, 3.2);
+
+      // Serrated bone sabre
+      ctx.save();
+      ctx.rotate(e.aimAngle + Math.sin(time * 7 + e.idSeed) * 0.1);
+      ctx.fillStyle = flash ? '#fff' : '#ded7c8';
+      ctx.strokeStyle = '#1b141a'; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(9, -3); ctx.lineTo(25, -4); ctx.lineTo(30, 0); ctx.lineTo(23, 3.5); ctx.lineTo(9, 2.5);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.fillRect(11, -1.6, 13, 1.2);
+      ctx.restore();
     } else if (e.kind === 'boneArcher') {
-      // Bone Archer (dark hooded skeleton with bow)
-      ctx.fillStyle = flash ? '#ffffff' : '#263442';
+      // Hooded slate-teal cloak & skull pauldrons
+      ctx.fillStyle = flash ? '#fff' : '#1f323f';
+      ctx.strokeStyle = '#0d151c'; ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-12, 13); ctx.lineTo(-9, -12); ctx.lineTo(0, -20); ctx.lineTo(9, -12); ctx.lineTo(12, 13);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#10161d';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = flash ? '#fff' : '#dcd5c7';
-      ctx.beginPath();
-      ctx.arc(0, -9, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#57c7d4';
-      ctx.fillRect(-3.5, -11, 2.5, 2.5);
-      ctx.fillRect(1, -11, 2.5, 2.5);
+      ctx.moveTo(-13, 14); ctx.lineTo(-10, -11); ctx.lineTo(0, -22); ctx.lineTo(10, -11); ctx.lineTo(13, 14);
+      ctx.lineTo(5, 11); ctx.lineTo(0, 15); ctx.lineTo(-5, 11); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(130, 224, 240, 0.25)';
+      ctx.beginPath(); ctx.moveTo(-9, -10); ctx.lineTo(0, -21); ctx.lineTo(-3, -6); ctx.closePath(); ctx.fill();
+
+      // Skull face & glowing cyan eyes
+      ctx.fillStyle = flash ? '#fff' : '#e4ddd0';
+      ctx.beginPath(); ctx.arc(0, -9, 7.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#5ee8f5';
+      ctx.fillRect(-3.8, -11, 2.6, 2.6);
+      ctx.fillRect(1.2, -11, 2.6, 2.6);
+
+      // Composite recurve bow & drawn mana arrow on windup
+      ctx.save();
       ctx.rotate(e.aimAngle);
-      ctx.strokeStyle = '#b59268';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(6, 0, 11, -1.1, 1.1);
-      ctx.stroke();
+      ctx.strokeStyle = '#c49b6c'; ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(6, 0, 12, -1.15, 1.15); ctx.stroke();
+      ctx.strokeStyle = 'rgba(220,240,255,0.5)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(10.5, -11); ctx.lineTo(e.windupTimer > 0 ? 1 : 9, 0); ctx.lineTo(10.5, 11); ctx.stroke();
+      if (e.windupTimer > 0) {
+        ctx.strokeStyle = e.windupTimer < 0.22 ? '#ff6478' : '#7ef4ff';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(1, 0); ctx.lineTo(22, 0); ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.moveTo(25, 0); ctx.lineTo(18, -3.5); ctx.lineTo(18, 3.5); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
     } else if (e.kind === 'wisp') {
-      // Floating Mana Wisp
-      var p = 1 + Math.sin(time * 8 + e.idSeed) * 0.1;
+      var wGlow = getGlowSprite('#b06cff', 96);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.42;
+      ctx.drawImage(wGlow, -34, -34, 68, 68);
+      ctx.restore();
+
+      // Trailing spirit ribbons
+      ctx.strokeStyle = 'rgba(210, 166, 255, 0.55)'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-6, 8); ctx.quadraticCurveTo(-10, 18, -3 + Math.sin(time * 8 + e.idSeed) * 4, 24);
+      ctx.moveTo(6, 8); ctx.quadraticCurveTo(10, 17, 3 - Math.sin(time * 8 + e.idSeed) * 4, 22);
+      ctx.stroke();
+
+      // Rotating rune diamond ring
+      ctx.save();
+      ctx.rotate(time * 1.9 + e.idSeed);
+      ctx.strokeStyle = '#e5ccff'; ctx.lineWidth = 1.4;
+      ctx.strokeRect(-12, -12, 24, 24);
+      ctx.restore();
+
+      // Crystalline octahedron body
+      var p = 1 + Math.sin(time * 8 + e.idSeed) * 0.09;
+      ctx.save();
       ctx.scale(p, p);
-      ctx.fillStyle = flash ? '#fff' : 'rgba(176, 108, 255, 0.35)';
+      ctx.fillStyle = flash ? '#fff' : '#c68eff';
+      ctx.strokeStyle = '#2d1348'; ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = flash ? '#fff' : '#d2a6ff';
-      ctx.strokeStyle = '#2d1348';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, -14); ctx.lineTo(11, 0); ctx.lineTo(0, 14); ctx.lineTo(-11, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(0, -14.5); ctx.lineTo(11, 0); ctx.lineTo(0, 14.5); ctx.lineTo(-11, 0); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(5, 0); ctx.lineTo(0, 2); ctx.lineTo(-5, 0); ctx.closePath(); ctx.fill();
+      ctx.restore();
     } else if (e.kind === 'mud' || e.kind === 'mudMini') {
-      // Grail Sludge blob with crimson veins
       var r = e.radius;
-      ctx.fillStyle = flash ? '#fff' : '#1b0d17';
-      ctx.strokeStyle = '#d92b4c';
-      ctx.lineWidth = 2.2;
+      var wob = Math.sin(time * 7 + e.idSeed) * 1.6;
+      ctx.fillStyle = flash ? '#fff' : '#160913';
+      ctx.strokeStyle = '#d92848'; ctx.lineWidth = 2.3;
       ctx.beginPath();
-      ctx.arc(0, 2, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ff4e68';
+      ctx.ellipse(0, 2, r + wob * 0.6, r * 0.88 - wob * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      // Glossy tar sheen
+      ctx.fillStyle = 'rgba(255, 160, 185, 0.28)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.34, -r * 0.28, r * 0.28, r * 0.14, -0.5, 0, Math.PI * 2); ctx.fill();
+      // Glowing Angra Mainyu fissures & eyes
+      ctx.fillStyle = '#ff3d5c';
       ctx.beginPath();
-      ctx.arc(-r * 0.25, -r * 0.1, r * 0.22, 0, Math.PI * 2);
-      ctx.arc(r * 0.28, r * 0.15, r * 0.16, 0, Math.PI * 2);
+      ctx.ellipse(-r * 0.26, -r * 0.04, r * 0.19, r * 0.12, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.28, r * 0.08, r * 0.16, r * 0.11, 0.25, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = '#ffd6dc';
+      ctx.fillRect(-r * 0.3, -r * 0.06, 2.2, 2.2);
+      ctx.fillRect(r * 0.24, r * 0.05, 2.2, 2.2);
     }
 
-    // Slow/curse indicator ring
+    // Slow/curse rune ring
     if (e.slowTimer > 0) {
-      ctx.strokeStyle = '#b06cff';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, e.radius + 5, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.save();
+      ctx.rotate(-time * 2.5);
+      ctx.strokeStyle = '#c48eff'; ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(0, 0, e.radius + 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
     }
     ctx.restore();
 
-    // Small crisp HP pip bar when damaged
+    // Crisp framed HP bar when damaged
     if (e.hp < e.maxHp) {
-      var bw = Math.max(24, e.radius * 1.6);
+      var bw = Math.max(26, e.radius * 1.7);
       var frac = Math.max(0, e.hp / e.maxHp);
-      ctx.fillStyle = 'rgba(0,0,0,0.68)';
-      ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 19, bw, 4);
-      ctx.fillStyle = '#ff4e60';
-      ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 19, bw * frac, 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.78)';
+      ctx.fillRect(e.x - bw * 0.5 - 1, e.y - e.radius - 21, bw + 2, 6);
+      ctx.fillStyle = '#ff4258';
+      ctx.fillRect(e.x - bw * 0.5, e.y - e.radius - 20, bw * frac, 4);
     }
   }
 
   function drawBoss(ctx, b, time) {
-    // Ground telegraph reticle (leap / slam / teleport destination)
+    // Concentric rune telegraph reticle
     if (b.telegraph) {
       var t = b.telegraph;
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 78, 96, 0.85)';
-      ctx.fillStyle = 'rgba(255, 78, 96, 0.18)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.translate(t.x, t.y);
+      var pulse = 0.2 + Math.sin(time * 18) * 0.08;
+      ctx.fillStyle = 'rgba(255, 58, 82, ' + pulse + ')';
+      ctx.beginPath(); ctx.arc(0, 0, t.r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#ff5268'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, t.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.rotate(time * 2.4);
+      ctx.strokeStyle = 'rgba(255, 224, 150, 0.78)'; ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath(); ctx.arc(0, 0, t.r * 0.72, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(10, 0); ctx.moveTo(0, -10); ctx.lineTo(0, 10); ctx.stroke();
       ctx.restore();
     }
 
     ctx.save();
     ctx.translate(b.x, b.y);
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.ellipse(0, 26, b.radius * 1.05, 13, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Heavy boss shadow + cached ominous aura
+    var auraHex = b.bossId === 'wardGolem' ? '#5fe69c' : (b.bossId === 'grailShadow' ? '#ff2a48' : '#e6a850');
+    var bGlow = getGlowSprite(auraHex, 192);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.24 + Math.sin(time * 3.4) * 0.06;
+    ctx.drawImage(bGlow, -82, -82, 164, 164);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.beginPath(); ctx.ellipse(2, 28, b.radius * 1.12, 14, 0, 0, Math.PI * 2); ctx.fill();
 
     var flash = b.flash > 0;
-    var bob = Math.sin(time * 5) * 3;
+    var bob = Math.sin(time * 4.8) * 3.2;
     ctx.translate(0, bob);
 
     if (b.bossId === 'dragontoothLord') {
-      ctx.fillStyle = flash ? '#fff' : '#4a2030';
+      // Tattered crimson-plum commander cloak
+      ctx.fillStyle = flash ? '#fff' : '#4a1829';
+      ctx.strokeStyle = '#14060c'; ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(-30, 26); ctx.lineTo(-24, -18); ctx.lineTo(24, -18); ctx.lineTo(30, 26);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#180c10';
-      ctx.lineWidth = 3;
-      ctx.stroke();
+      ctx.moveTo(-34, 28); ctx.lineTo(-27, -18); ctx.lineTo(27, -18); ctx.lineTo(34, 28);
+      ctx.lineTo(16, 21); ctx.lineTo(0, 30); ctx.lineTo(-16, 21); ctx.closePath();
+      ctx.fill(); ctx.stroke();
 
-      // Crowned giant skull
+      // Gold-trimmed layered pauldrons
+      ctx.fillStyle = flash ? '#fff' : '#2b202b';
+      ctx.strokeStyle = '#e6b85c'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.ellipse(-26, -12, 13, 10, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(26, -12, 13, 10, 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      // Giant horned crowned skull
       ctx.fillStyle = flash ? '#fff' : '#efe7d6';
-      ctx.beginPath();
-      ctx.arc(0, -20, 20, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.strokeStyle = '#180a10'; ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(0, -21, 20.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillRect(-10, -7, 20, 9); ctx.strokeRect(-10, -7, 20, 9);
       ctx.fillStyle = '#e6b85c';
       ctx.beginPath();
-      ctx.moveTo(-18, -32); ctx.lineTo(-12, -46); ctx.lineTo(-4, -36);
-      ctx.lineTo(0, -48); ctx.lineTo(4, -36); ctx.lineTo(12, -46); ctx.lineTo(18, -32);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Glowing eyes
-      ctx.fillStyle = '#ff384e';
-      ctx.fillRect(-10, -24, 6, 5);
-      ctx.fillRect(4, -24, 6, 5);
-      // Giant greatsword
+      ctx.moveTo(-19, -32); ctx.lineTo(-15, -49); ctx.lineTo(-6, -38); ctx.lineTo(0, -52); ctx.lineTo(6, -38); ctx.lineTo(15, -49); ctx.lineTo(19, -32);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ff2a40';
+      ctx.fillRect(-10.5, -24, 6.5, 5.5);
+      ctx.fillRect(4, -24, 6.5, 5.5);
+
+      // Rune-etched serrated bone greatsword
       ctx.save();
       ctx.rotate(b.aimAngle);
-      ctx.fillStyle = flash ? '#fff' : '#d2ccbf';
-      ctx.fillRect(20, -6, 36, 12);
-      ctx.strokeRect(20, -6, 36, 12);
+      ctx.fillStyle = flash ? '#fff' : '#ded6c6'; ctx.strokeStyle = '#1a0c10'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(18, -7); ctx.lineTo(54, -8); ctx.lineTo(64, 0); ctx.lineTo(54, 8); ctx.lineTo(18, 7); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#ff6478'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(24, 0); ctx.lineTo(52, 0); ctx.stroke();
       ctx.restore();
     } else if (b.bossId === 'wardGolem') {
-      // Rotating stone sentinel with emerald runes
-      ctx.rotate(time * 0.45);
-      ctx.fillStyle = flash ? '#fff' : '#2f3d35';
-      ctx.strokeStyle = '#82d89b';
-      ctx.lineWidth = 3;
+      // Orbiting beveled basalt monolith segments
+      ctx.save();
+      ctx.rotate(time * 0.52);
       for (var i = 0; i < 6; i++) {
         var a = (i * Math.PI) / 3;
-        var px = Math.cos(a) * 28;
-        var py = Math.sin(a) * 28;
-        ctx.fillRect(px - 10, py - 10, 20, 20);
-        ctx.strokeRect(px - 10, py - 10, 20, 20);
+        ctx.save();
+        ctx.translate(Math.cos(a) * 32, Math.sin(a) * 32);
+        ctx.rotate(a);
+        ctx.fillStyle = flash ? '#fff' : '#26342c'; ctx.strokeStyle = '#7de8a0'; ctx.lineWidth = 2.4;
+        ctx.fillRect(-10, -11, 20, 22); ctx.strokeRect(-10, -11, 20, 22);
+        ctx.fillStyle = 'rgba(180,255,210,0.35)'; ctx.fillRect(-3, -6, 6, 12);
+        ctx.restore();
       }
-      ctx.fillStyle = flash ? '#fff' : '#43584b';
-      ctx.beginPath();
-      ctx.arc(0, 0, 28, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#a8ffc4';
-      ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = flash ? '#fff' : '#3a4e42'; ctx.strokeStyle = '#101a14'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 28, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#8ef5ad'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#c4ffda';
+      ctx.beginPath(); ctx.arc(0, 0, 10 + Math.sin(time * 7) * 2, 0, Math.PI * 2); ctx.fill();
     } else {
-      // Shadow of the Grail
-      ctx.fillStyle = flash ? '#fff' : '#18080e';
-      ctx.strokeStyle = '#ff4e68';
-      ctx.lineWidth = 3.5;
+      // Shadow of the Grail: writhing Angra Mainyu silhouette + tracking eye
+      ctx.save();
+      ctx.fillStyle = flash ? '#fff' : '#12050a'; ctx.strokeStyle = '#ff3854'; ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, 34, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.rotate(-time * 1.4);
-      ctx.strokeStyle = '#e6b85c';
-      ctx.lineWidth = 2.5;
+      for (var lb = 0; lb < 16; lb++) {
+        var la = (lb * Math.PI * 2) / 16;
+        var lr = lb % 2 === 0 ? 37 + Math.sin(time * 6 + lb) * 4 : 29 + Math.cos(time * 5 + lb) * 3;
+        if (lb === 0) ctx.moveTo(Math.cos(la) * lr, Math.sin(la) * lr);
+        else ctx.lineTo(Math.cos(la) * lr, Math.sin(la) * lr);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.rotate(-time * 1.45);
+      ctx.strokeStyle = '#e6b85c'; ctx.lineWidth = 2.6;
       for (var s = 0; s < 4; s++) {
         var sa = (s * Math.PI) / 2;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(sa) * 14, Math.sin(sa) * 14);
-        ctx.lineTo(Math.cos(sa) * 44, Math.sin(sa) * 44);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(Math.cos(sa) * 16, Math.sin(sa) * 16); ctx.lineTo(Math.cos(sa) * 47, Math.sin(sa) * 47); ctx.stroke();
       }
-      ctx.fillStyle = '#ff2846';
-      ctx.beginPath();
-      ctx.arc(0, 0, 12, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,78,104,0.75)'; ctx.lineWidth = 1.8;
+      ctx.strokeRect(-22, -22, 44, 44);
+      ctx.restore();
+
+      // Tracking eclipse eye
+      var ex = Math.cos(b.aimAngle) * 4;
+      var ey = Math.sin(b.aimAngle) * 4;
+      ctx.fillStyle = '#ff2a48';
+      ctx.beginPath(); ctx.arc(ex, ey, 12.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#180206';
+      ctx.beginPath(); ctx.ellipse(ex, ey, 4, 11, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffe6ea';
+      ctx.beginPath(); ctx.arc(ex - 4, ey - 4, 3, 0, Math.PI * 2); ctx.fill();
     }
 
     ctx.restore();
